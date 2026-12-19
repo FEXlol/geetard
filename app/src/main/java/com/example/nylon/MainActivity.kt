@@ -409,4 +409,74 @@ fun StringsPanel(state: GuitarState, modifier: Modifier) {
         val rowH = size.height / 6
         drawRect(cs.surfaceContainerHigh)
         drawCircle(cs.surfaceContainerLowest, size.height * 0.36f, Offset(size.width * 0.3f, size.height / 2))
-        drawCircle(cs.outlineVariant, size.height * 0.36f, Offset(size.width * 0.3f, size.
+        drawCircle(cs.outlineVariant, size.height * 0.36f, Offset(size.width * 0.3f, size.height / 2), style = Stroke(6.dp.toPx()))
+        val x0 = 0f; val x1 = size.width * 0.89f
+        drawRoundRect(Color(0xFF2E1D14), Offset(size.width * 0.86f, rowH * 0.2f), Size(size.width * 0.08f, size.height - rowH * 0.4f), CornerRadius(8.dp.toPx()))
+        for (r in 0..5) {
+            val s = 5 - r; val y = (r + 0.5f) * rowH
+            val t = (now - state.stamps[s]) / 1e9f
+            val amp = if (t in 0f..3f) state.amps[s] * exp(-t * 3.2f) * cos(t * 2f * PI.toFloat() * 14f) * rowH * 0.3f else 0f
+            val p = Path().apply {
+                moveTo(x0, y)
+                for (i in 1..24) { val x = x0 + (x1 - x0) * i / 24f; lineTo(x, y + amp * sin(PI.toFloat() * i / 24f)) }
+            }
+            drawPath(p, if (s < 3) wound else clear, style = Stroke(thick[s].dp.toPx(), cap = StrokeCap.Round))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun TuningSheet(state: GuitarState, onDismiss: () -> Unit) {
+    fun setAll(vararg o: Int) { for (i in 0..5) state.offsets[i] = o[i] }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.padding(horizontal = 24.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Settings", style = MaterialTheme.typography.headlineSmall)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Auto-fret chosen chord")
+                    Text("Off = just shows hollow guide rings and you place your own fingers",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = state.autoFret, onCheckedChange = { state.autoFret = it })
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Sound when touching frets", Modifier.weight(1f))
+                Switch(checked = state.soundOnTouch, onCheckedChange = { state.soundOnTouch = it })
+            }
+            Text("Chords: tap a slot at the top to switch chords, long-press a slot to change it. Touch a string with a finger to override the chord on that string; drag one finger down across several strings to barre.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+            Text("Tuning", style = MaterialTheme.typography.titleMedium)
+            Text("Tune whole guitar to (low string note)", style = MaterialTheme.typography.labelLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                for (n in NOTES.indices) {
+                    val off = Math.floorMod(n - 4 + 6, 12) - 6        // semitones relative to E; E = standard
+                    FilterChip(selected = state.offsets.all { it == off }, onClick = { setAll(off, off, off, off, off, off) },
+                        label = { Text(NOTES[n]) })
+                }
+            }
+            Text("Presets", style = MaterialTheme.typography.labelLarge)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(onClick = { setAll(0, 0, 0, 0, 0, 0) }) { Text("Standard") }
+                FilledTonalButton(onClick = { setAll(-2, 0, 0, 0, 0, 0) }) { Text("Drop D") }
+                FilledTonalButton(onClick = { setAll(-2, 0, 0, 0, -2, -2) }) { Text("DADGAD") }
+                FilledTonalButton(onClick = { setAll(-2, -2, 0, 0, 0, -2) }) { Text("Open G") }
+            }
+            Text("Strings", style = MaterialTheme.typography.labelLarge)
+            for (s in 0..5) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("String ${6 - s}", Modifier.width(72.dp))
+                    FilledTonalIconButton(onClick = { state.offsets[s] = state.offsets[s] - 1 }) { Text("−") }
+                    Text(state.name(s), Modifier.width(40.dp), style = MaterialTheme.typography.titleLarge)
+                    FilledTonalIconButton(onClick = { state.offsets[s] = state.offsets[s] + 1 }) { Text("+") }
+                    FilledIconButton(onClick = { state.playAt(s, 0, 0.8f) }) { Text("▶") }
+                }
+            }
+            Text("Fine tune: ${"%+.0f".format(state.cents)} cents", style = MaterialTheme.typography.labelLarge)
+            Slider(value = state.cents, onValueChange = { state.cents = it }, valueRange = -50f..50f)
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}

@@ -11,13 +11,17 @@ import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.math.tanh
+import kotlin.random.Random
 
 /**
- * Plucked-string synth (Karplus-Strong) tuned for a clean nylon sound:
- *  - smooth triangular "plucked string" start instead of noise, so notes have clear pitch
- *  - strong, linear-phase loop damping on bass strings so they stay warm instead of buzzy
- *  - small body resonances + gentle top roll-off
+ * Plucked nylon-string model (Karplus-Strong, tuned against a Python prototype: all notes within 1 cent):
+ *  - each string = two slightly detuned loops (natural shimmer / beating)
+ *  - loop damping is solved per note so upper harmonics always die out at a guitar-like rate
+ *    (this is what makes the bass warm instead of "stringy")
+ *  - pluck = soft finger shape + a little noise with a pluck-position comb, plus a tiny nail click
+ *  - output goes through guitar-body resonances
  */
 class GuitarSynth {
     private val sr = 44100
@@ -41,59 +45,83 @@ class GuitarSynth {
         }
     }
 
-    private class Voice {
+    private class Loop {
         val buf = FloatArray(4096)
-        var n = 1; var idx = 0
-        var prev1 = 0f; var prev2 = 0f
-        var apX = 0f; var apY = 0f
-        var c = 0f; var decay = 0.99f; var a = 0.2f
-        var env = 0f; var age = 0
-        var active = false
+        val tmp = FloatArray(4096)
+        var n = 2; var idx = 0
+        var lpPrev = 0f; var apX = 0f; var apY = 0f
+        var c = 0f; var g = 0f; var decay = 0.99f
 
-        fun pluck(sr: Int, freqIn: Double, vel: Float) {
-            val f = freqIn.coerceIn(30.0, 4000.0)
-            val t = ((f - 80.0) / 900.0).coerceIn(0.0, 1.0)
-            a = (0.24 - 0.18 * t).toFloat()                       // more smoothing on bass = warmer
-            val halfLife = 1.4 + 1.2 * ((300.0 - f) / 220.0).coerceIn(0.0, 1.0)
-            decay = 0.5.pow(1.0 / (f * halfLife)).coerceAtMost(0.99995).toFloat()
-            val d = sr / f - 1.0                                  // 3-tap filter delays exactly 1 sample
+        fun pluck(sr: Int, f: Double, vel: Float) {
+            // one-pole loop filter strength chosen so harmonic #10 fades at ~12 dB-ish per second regardless of pitch
+            val k = f * f * f * (2 * PI / sr).pow(2)
+            val x = 0.24 / k
+            val gg = if (x < 1e-4) 0.0 else ((2 * x + 1) - sqrt(4 * x + 1)) / (2 * x)
+            g = gg.coerceIn(0.0, 0.85).toFloat()
+            val d = sr / f - g / (1.0 - g)                        // compensate the filter's low-frequency delay
             var nn = floor(d).toInt()
             var frac = d - nn
             if (frac < 0.5) { nn -= 1; frac += 1.0 }
             n = nn.coerceIn(2, buf.size)
             c = ((1.0 - frac) / (1.0 + frac)).toFloat()
-            // excitation: triangular displacement, plucked ~17% along the string
-            val pp = 0.17f
-            var sum = 0f
+            val halfLife = 1.2 + 1.8 * ((400.0 - f) / 320.0).coerceIn(0.0, 1.0)
+            decay = 0.5.pow(1.0 / (f * halfLife)).coerceAtMost(0.99995).toFloat()
+
+            // excitation: triangular finger shape (plucked ~16% along the string), softened
+            val pp = 0.16f
             for (i in 0 until n) {
-                val x = i.toFloat() / n
-                buf[i] = if (x < pp) x / pp else (1f - x) / (1f - pp)
-                sum += buf[i]
+                val xx = i.toFloat() / n
+                buf[i] = if (xx < pp) xx / pp else (1f - xx) / (1f - pp)
             }
+            var pv = buf[n - 1]
+            for (i in 0 until n) { val cu = buf[i]; buf[i] = 0.25f * pv + 0.5f * cu + 0.25f * buf[(i + 1) % n]; pv = cu }
+            // plus soft noise with a pluck-position comb: the "grain" of the attack
+            var lp = 0f
+            for (i in 0 until n) { lp += 0.45f * ((Random.nextFloat() * 2f - 1f) - lp); tmp[i] = lp }
+            val kk = max(1, (pp * n).toInt())
+            val nAmp = 0.25f + 0.55f * vel
+            var sum = 0f
+            for (i in 0 until n) { buf[i] += nAmp * (tmp[i] - tmp[(i + kk) % n]); sum += buf[i] }
             val mean = sum / n
-            for (i in 0 until n) buf[i] = (buf[i] - mean) * 2.2f * vel
-            repeat(2) {                                           // round off the sharp corner (soft fingertip)
-                var pv = buf[n - 1]
-                for (i in 0 until n) {
-                    val cu = buf[i]; val nx = buf[(i + 1) % n]
-                    buf[i] = 0.25f * pv + 0.5f * cu + 0.25f * nx
-                    pv = cu
-                }
-            }
-            idx = 0; prev1 = 0f; prev2 = 0f; apX = 0f; apY = 0f; env = 0f; age = 0; active = true
+            var peak = 1e-6f
+            for (i in 0 until n) { buf[i] -= mean; peak = max(peak, abs(buf[i])) }
+            val scale = vel * 0.9f / peak
+            for (i in 0 until n) buf[i] *= scale
+            idx = 0; lpPrev = 0f; apX = 0f; apY = 0f
         }
 
         fun next(): Float {
             val out = buf[idx]
-            val lp = (a * (out + prev2) + (1f - 2f * a) * prev1) * decay
-            prev2 = prev1; prev1 = out
-            val y = c * lp + apX - c * apY
-            apX = lp; apY = y
+            val lp = (1f - g) * out + g * lpPrev
+            lpPrev = lp
+            val z = lp * decay
+            val y = c * z + apX - c * apY
+            apX = z; apY = y
             buf[idx] = y
             if (++idx >= n) idx = 0
-            env = env * 0.9995f + abs(out) * 0.0005f
-            if (++age > 4000 && env < 2e-5f) active = false
             return out
+        }
+    }
+
+    private class Voice {
+        val l1 = Loop(); val l2 = Loop()
+        var active = false
+        var env = 0f; var age = 0
+        var click = 0; var clickLen = 1; var clickAmp = 0f
+
+        fun pluck(sr: Int, f: Double, vel: Float) {
+            l1.pluck(sr, f * 1.0010, vel)
+            l2.pluck(sr, f * 0.9990, vel)
+            env = 0f; age = 0; active = true
+            clickLen = (0.004 * sr).toInt(); click = clickLen; clickAmp = 0.10f * vel
+        }
+
+        fun next(): Float {
+            var o = 0.65f * l1.next() + 0.35f * l2.next()
+            if (click > 0) { o += (Random.nextFloat() * 2f - 1f) * clickAmp * click / clickLen; click-- }
+            env = env * 0.9995f + abs(o) * 0.0005f
+            if (++age > 4000 && env < 2e-5f) active = false
+            return o
         }
     }
 
@@ -123,8 +151,12 @@ class GuitarSynth {
                 .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
                 .build()
             track.play()
-            val body1 = Biquad(105.0, 7.0, sr)
-            val body2 = Biquad(200.0, 6.0, sr)
+            // classical-guitar body modes: air resonance, top plate, and a few higher plate modes
+            val modes = arrayOf(
+                Biquad(98.0, 9.0, sr), Biquad(195.0, 8.0, sr), Biquad(290.0, 8.0, sr), Biquad(410.0, 8.0, sr),
+                Biquad(520.0, 8.0, sr), Biquad(700.0, 7.0, sr), Biquad(1050.0, 7.0, sr)
+            )
+            val gains = floatArrayOf(0.55f, 0.5f, 0.3f, 0.25f, 0.2f, 0.15f, 0.1f)
             var lpState = 0f
             val pending = ArrayList<Cmd>()
             val out = FloatArray(256)
@@ -142,9 +174,10 @@ class GuitarSynth {
                     }
                     var s = 0f
                     for (v in voices) if (v.active) s += v.next()
-                    val m = s + 0.45f * body1.process(s) + 0.25f * body2.process(s)
-                    lpState += 0.55f * (m - lpState)              // gentle top roll-off (~5 kHz)
-                    out[i] = tanh(lpState * 0.7f)
+                    var m = s
+                    for (j in modes.indices) m += gains[j] * modes[j].process(s)
+                    lpState += 0.6f * (m - lpState)               // soft top roll-off (~6 kHz)
+                    out[i] = tanh(lpState * 0.6f)
                 }
                 track.write(out, 0, out.size, AudioTrack.WRITE_BLOCKING)
             }

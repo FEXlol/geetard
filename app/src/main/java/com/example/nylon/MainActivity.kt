@@ -1,10 +1,13 @@
 package com.example.nylon
 
+import android.content.Context
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -37,6 +40,7 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -56,15 +60,27 @@ const val VISIBLE = 5f      // frets visible at once (bigger touch targets)
 const val TOTAL = 22        // frets on the neck
 val NOTES = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 
-class GuitarState(private val synth: GuitarSynth) {
+val DEFAULT_SLOTS = listOf(4 to 1, 9 to 1, 11 to 2, 0 to 0, 7 to 0, 2 to 0)   // Em Am B7 C G D
+
+fun loadSlots(ctx: Context): List<Pair<Int, Int>> {
+    val str = ctx.getSharedPreferences("nylon", Context.MODE_PRIVATE).getString("slots", null) ?: return DEFAULT_SLOTS
+    return try {
+        val l = str.split(",").map { val (a, b) = it.split(":"); a.toInt().coerceIn(0, 11) to b.toInt().coerceIn(0, ChordFinder.QUALITIES.size - 1) }
+        if (l.size == 6) l else DEFAULT_SLOTS
+    } catch (e: Exception) { DEFAULT_SLOTS }
+}
+
+class GuitarState(private val synth: GuitarSynth, initialSlots: List<Pair<Int, Int>>) {
     val base = intArrayOf(40, 45, 50, 55, 59, 64)            // E2 A2 D3 G3 B3 E4 (index 0 = low E)
     val offsets = mutableStateListOf(0, 0, 0, 0, 0, 0)        // per-string tuning, semitones
     var cents by mutableFloatStateOf(0f)
     var soundOnTouch by mutableStateOf(false)
     var autoFret by mutableStateOf(true)                      // chord shape is fretted for you
     var touched by mutableStateOf<Map<Int, Int>>(emptyMap())  // string -> fret held by your fingers
-    var rootPc by mutableIntStateOf(-1)                       // selected chord root (-1 = none)
-    var quality by mutableIntStateOf(0)
+    val slots = mutableStateListOf<Pair<Int, Int>>().apply { addAll(initialSlots) }   // (root, quality) chord slots
+    var sel by mutableIntStateOf(-1)                          // selected slot (-1 = free play)
+    val rootPc: Int get() = slots.getOrNull(sel)?.first ?: -1
+    val quality: Int get() = slots.getOrNull(sel)?.second ?: 0
     var scroll by mutableFloatStateOf(0f)
     var tick by mutableLongStateOf(0L)
     val stamps = LongArray(6); val amps = FloatArray(6); var lastAny = 0L
@@ -106,7 +122,7 @@ class MainActivity : ComponentActivity() {
             hide(WindowInsetsCompat.Type.systemBars())
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
-        setContent { NylonTheme { GuitarApp(remember { GuitarState(synth) }) } }
+        setContent { NylonTheme { GuitarApp(remember { GuitarState(synth, loadSlots(applicationContext)) }) } }
     }
     override fun onStart() { super.onStart(); synth.start() }
     override fun onStop() { super.onStop(); synth.stop() }
@@ -124,15 +140,22 @@ fun NylonTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = scheme, content = content)
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun GuitarApp(state: GuitarState) {
     var showTuning by remember { mutableStateOf(false) }
+    var editing by remember { mutableIntStateOf(-1) }
+    val ctx = LocalContext.current
     val cs = MaterialTheme.colorScheme
 
     LaunchedEffect(Unit) {            // drives the string-vibration animation only while something rings
         while (true) androidx.compose.runtime.withFrameNanos {
             if (System.nanoTime() - state.lastAny < 3_000_000_000L) state.tick = System.nanoTime()
         }
+    }
+    LaunchedEffect(state.slots.toList()) {
+        ctx.getSharedPreferences("nylon", Context.MODE_PRIVATE).edit()
+            .putString("slots", state.slots.joinToString(",") { "${it.first}:${it.second}" }).apply()
     }
     // when a chord is picked, slide the neck to where its shape lives
     LaunchedEffect(state.chord?.toList()) {
@@ -151,15 +174,22 @@ fun GuitarApp(state: GuitarState) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(state.chordName(), Modifier.width(64.dp), style = MaterialTheme.typography.titleLarge, color = cs.primary)
-                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    NOTES.forEachIndexed { i, n ->
-                        FilterChip(selected = state.rootPc == i,
-                            onClick = { state.rootPc = if (state.rootPc == i) -1 else i }, label = { Text(n) })
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    ChordFinder.QUALITIES.forEachIndexed { i, q ->
-                        FilterChip(selected = state.quality == i, onClick = { state.quality = i }, label = { Text(q.first) })
+                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    state.slots.forEachIndexed { i, (r, q) ->
+                        val on = state.sel == i
+                        Box(
+                            Modifier.weight(1f).height(44.dp)
+                                .clip(RoundedCornerShape(if (on) 14.dp else 22.dp))
+                                .background(if (on) cs.primary else cs.secondaryContainer)
+                                .combinedClickable(
+                                    onClick = { state.sel = if (on) -1 else i },
+                                    onLongClick = { state.sel = i; editing = i }),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(NOTES[r] + (if (q == 0) "" else ChordFinder.QUALITIES[q].first),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = if (on) cs.onPrimary else cs.onSecondaryContainer)
+                        }
                     }
                 }
                 Button(onClick = { showTuning = true }) { Text("Tune") }
@@ -193,6 +223,35 @@ fun GuitarApp(state: GuitarState) {
         }
     }
     if (showTuning) TuningSheet(state) { showTuning = false }
+    if (editing in state.slots.indices) {
+        val (r, q) = state.slots[editing]
+        ChordEditDialog(r, q, { nr, nq -> state.slots[editing] = nr to nq; state.sel = editing }) { editing = -1 }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ChordEditDialog(root: Int, quality: Int, onPick: (Int, Int) -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.fillMaxWidth(0.9f),
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Root", style = MaterialTheme.typography.labelLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    NOTES.forEachIndexed { i, n -> FilterChip(selected = root == i, onClick = { onPick(i, quality) }, label = { Text(n) }) }
+                }
+                Text("Type", style = MaterialTheme.typography.labelLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ChordFinder.QUALITIES.forEachIndexed { i, qq ->
+                        FilterChip(selected = quality == i, onClick = { onPick(root, i) }, label = { Text(qq.first) })
+                    }
+                }
+            }
+        }
+    )
 }
 
 private val thick = floatArrayOf(4.5f, 3.8f, 3.1f, 2.2f, 1.8f, 1.4f)
@@ -350,74 +409,4 @@ fun StringsPanel(state: GuitarState, modifier: Modifier) {
         val rowH = size.height / 6
         drawRect(cs.surfaceContainerHigh)
         drawCircle(cs.surfaceContainerLowest, size.height * 0.36f, Offset(size.width * 0.3f, size.height / 2))
-        drawCircle(cs.outlineVariant, size.height * 0.36f, Offset(size.width * 0.3f, size.height / 2), style = Stroke(6.dp.toPx()))
-        val x0 = 0f; val x1 = size.width * 0.89f
-        drawRoundRect(Color(0xFF2E1D14), Offset(size.width * 0.86f, rowH * 0.2f), Size(size.width * 0.08f, size.height - rowH * 0.4f), CornerRadius(8.dp.toPx()))
-        for (r in 0..5) {
-            val s = 5 - r; val y = (r + 0.5f) * rowH
-            val t = (now - state.stamps[s]) / 1e9f
-            val amp = if (t in 0f..3f) state.amps[s] * exp(-t * 3.2f) * cos(t * 2f * PI.toFloat() * 14f) * rowH * 0.3f else 0f
-            val p = Path().apply {
-                moveTo(x0, y)
-                for (i in 1..24) { val x = x0 + (x1 - x0) * i / 24f; lineTo(x, y + amp * sin(PI.toFloat() * i / 24f)) }
-            }
-            drawPath(p, if (s < 3) wound else clear, style = Stroke(thick[s].dp.toPx(), cap = StrokeCap.Round))
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-fun TuningSheet(state: GuitarState, onDismiss: () -> Unit) {
-    fun setAll(vararg o: Int) { for (i in 0..5) state.offsets[i] = o[i] }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.padding(horizontal = 24.dp).verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Settings", style = MaterialTheme.typography.headlineSmall)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Auto-fret chosen chord")
-                    Text("Off = just shows hollow guide rings and you place your own fingers",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Switch(checked = state.autoFret, onCheckedChange = { state.autoFret = it })
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Sound when touching frets", Modifier.weight(1f))
-                Switch(checked = state.soundOnTouch, onCheckedChange = { state.soundOnTouch = it })
-            }
-            Text("Tip: touch a string with a finger to override the chord on that string. Drag one finger down across several strings to barre.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-
-            Text("Tuning", style = MaterialTheme.typography.titleMedium)
-            Text("Tune whole guitar to (low string note)", style = MaterialTheme.typography.labelLarge)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                for (n in NOTES.indices) {
-                    val off = Math.floorMod(n - 4 + 6, 12) - 6        // semitones relative to E; E = standard
-                    FilterChip(selected = state.offsets.all { it == off }, onClick = { setAll(off, off, off, off, off, off) },
-                        label = { Text(NOTES[n]) })
-                }
-            }
-            Text("Presets", style = MaterialTheme.typography.labelLarge)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(onClick = { setAll(0, 0, 0, 0, 0, 0) }) { Text("Standard") }
-                FilledTonalButton(onClick = { setAll(-2, 0, 0, 0, 0, 0) }) { Text("Drop D") }
-                FilledTonalButton(onClick = { setAll(-2, 0, 0, 0, -2, -2) }) { Text("DADGAD") }
-                FilledTonalButton(onClick = { setAll(-2, -2, 0, 0, 0, -2) }) { Text("Open G") }
-            }
-            Text("Strings", style = MaterialTheme.typography.labelLarge)
-            for (s in 0..5) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("String ${6 - s}", Modifier.width(72.dp))
-                    FilledTonalIconButton(onClick = { state.offsets[s] = state.offsets[s] - 1 }) { Text("−") }
-                    Text(state.name(s), Modifier.width(40.dp), style = MaterialTheme.typography.titleLarge)
-                    FilledTonalIconButton(onClick = { state.offsets[s] = state.offsets[s] + 1 }) { Text("+") }
-                    FilledIconButton(onClick = { state.playAt(s, 0, 0.8f) }) { Text("▶") }
-                }
-            }
-            Text("Fine tune: ${"%+.0f".format(state.cents)} cents", style = MaterialTheme.typography.labelLarge)
-            Slider(value = state.cents, onValueChange = { state.cents = it }, valueRange = -50f..50f)
-            Spacer(Modifier.height(24.dp))
-        }
-    }
-}
+        drawCircle(cs.outlineVariant, size.height * 0.36f, Offset(size.width * 0.3f, size.

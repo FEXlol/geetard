@@ -57,14 +57,14 @@ class GuitarSynth {
             val k = f * f * f * (2 * PI / sr).pow(2)
             val x = 0.24 / k
             val gg = if (x < 1e-4) 0.0 else ((2 * x + 1) - sqrt(4 * x + 1)) / (2 * x)
-            g = gg.coerceIn(0.0, 0.85).toFloat()
+            g = gg.coerceIn(0.0, 0.6).toFloat()                   // cap: above this the bass loses everything but its fundamental (mushy/"loose")
             val d = sr / f - g / (1.0 - g)                        // compensate the filter's low-frequency delay
             var nn = floor(d).toInt()
             var frac = d - nn
             if (frac < 0.5) { nn -= 1; frac += 1.0 }
             n = nn.coerceIn(2, buf.size)
             c = ((1.0 - frac) / (1.0 + frac)).toFloat()
-            val halfLife = 1.2 + 1.8 * ((400.0 - f) / 320.0).coerceIn(0.0, 1.0)
+            val halfLife = 1.1 + 0.9 * ((400.0 - f) / 320.0).coerceIn(0.0, 1.0)   // bass rings ~2 s max (was ~3 s)
             decay = 0.5.pow(1.0 / (f * halfLife)).coerceAtMost(0.99995).toFloat()
 
             // excitation: triangular finger shape (plucked ~16% along the string), softened
@@ -156,7 +156,7 @@ class GuitarSynth {
                 Biquad(98.0, 9.0, sr), Biquad(195.0, 8.0, sr), Biquad(290.0, 8.0, sr), Biquad(410.0, 8.0, sr),
                 Biquad(520.0, 8.0, sr), Biquad(700.0, 7.0, sr), Biquad(1050.0, 7.0, sr)
             )
-            val gains = floatArrayOf(0.55f, 0.5f, 0.3f, 0.25f, 0.2f, 0.15f, 0.1f)
+            val gains = floatArrayOf(0.3f, 0.35f, 0.3f, 0.25f, 0.2f, 0.15f, 0.1f)
             var lpState = 0f
             val pending = ArrayList<Cmd>()
             val out = FloatArray(256)

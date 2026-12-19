@@ -48,7 +48,12 @@ object ChordFinder {
                         }
                     }
                     if (fingers > 4) return
-                    val score = played * 2.0 - fingers * 1.2 - w * 0.35 + (if (w == 0) 1.5 else 0.0)
+                    // Position is judged by where the fingers actually are (not by the search window), and the
+                    // open-position bonus only applies to shapes that really use an open string. Otherwise a
+                    // fret-2 barre like x24242 was beating the real B7 (x21202).
+                    val pos = if (fr.isEmpty()) 0 else fr.min() - 1
+                    val usesOpen = (first..last).any { cur[it] == 0 }
+                    val score = played * 2.0 - fingers * 1.2 - pos * 1.0 + (if (usesOpen) 1.0 else 0.0)
                     if (score > bestScore) {
                         bestScore = score
                         best = IntArray(6) { if (it in first..last) cur[it] else -1 }

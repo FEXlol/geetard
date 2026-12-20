@@ -263,23 +263,23 @@ class GuitarSynth {
         val v = voices[c.s]
         when (c.kind) {
             3 -> v.damp()
-            4 -> { thumpAmp = 0.5f * c.vel; thumpPhase = 0.0 }
+            4 -> { thumpAmp = 0.7f * c.vel; thumpPhase = 0.0 }
             2 -> {
                 // slap: the real note hit hard by a flat hand: very short, dull, plus the "smack" of the hand itself
                 if (c.smp != null) {
-                    v.playSample(c.smp, c.step, c.gain)
-                    v.cur.dec = exp(-1.0 / (0.028 * sr)).toFloat()
-                    v.cur.lpCoef = lowpassFor(c.freq, 5.0, 500.0, 3500.0)
+                    v.playSample(c.smp, c.step, c.gain * 2.4f)
+                    v.cur.dec = exp(-1.0 / (0.032 * sr)).toFloat()
+                    v.cur.lpCoef = lowpassFor(c.freq, 9.0, 1500.0, 7000.0)
                 } else v.damp()
-                v.scratch(0.12f * c.vel, 0.55f, (0.03 * sr).toInt())
+                v.scratch(0.30f * c.vel, 0.75f, (0.025 * sr).toInt())
             }
             1 -> {
                 // palm mute: the real (soft finger) note with the highs choked off in proportion to its pitch,
-                // dying away in ~50 ms like a hand resting on the strings
+                // dying away in ~70 ms like a hand resting on the strings
                 if (c.smp != null) {
                     v.playSample(c.smp, c.step, c.gain * 1.4f)
-                    v.cur.dec = exp(-1.0 / (0.05 * sr)).toFloat()
-                    v.cur.lpCoef = lowpassFor(c.freq, 2.5, 250.0, 1400.0)
+                    v.cur.dec = exp(-1.0 / (0.07 * sr)).toFloat()
+                    v.cur.lpCoef = lowpassFor(c.freq, 7.0, 900.0, 4000.0)
                 } else v.damp()
             }
             else -> if (c.smp != null) v.playSample(c.smp, c.step, c.gain) else v.pluck(sr, c.freq, c.vel)

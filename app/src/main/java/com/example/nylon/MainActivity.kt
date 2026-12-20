@@ -511,7 +511,7 @@ fun Fretboard(state: GuitarState, modifier: Modifier) {
                 val w = size.width.toFloat(); val h = size.height.toFloat()
                 val fw = w / VISIBLE; val rowH = h / 6f
                 val slop = 8.dp.toPx()                            // barre drag threshold
-                val bendSlop = 36.dp.toPx()                       // a bend needs a big, deliberate drag
+                val bendSlop = 100.dp.toPx()                      // a bend needs a very big, deliberate drag
                 fun rowAt(y: Float) = (y / h * 6).toInt().coerceIn(0, 5)
                 for (c in ev.changes) {
                     if (c.pressed) {

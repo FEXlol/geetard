@@ -45,8 +45,9 @@ class GuitarSynth {
         var rate = 1f                          // glides towards target so a bend never "zippers"
         var fade = 0; var fadeLen = 1          // >0 while being faded out (string re-plucked)
         var lpCoef = 1f; var lpState = 0f; var lp2 = 0f   // < 1 = dulls the sound (two poles, used for muted notes / slaps)
+        var lpTarget = 1f; var lpSlew = 0f                 // the dulling closes gradually: highs die first, like a hand damping a string
         var env = 1f; var dec = 1f                          // < 1 = the note dies away exponentially (choked by the hand)
-        fun start(data: ShortArray, st: Double, g: Float) { d = data; pos = 0.0; step = st; gain = g; fade = 0; rate = 1f; target = 1f; lpCoef = 1f; lpState = 0f; lp2 = 0f; env = 1f; dec = 1f }
+        fun start(data: ShortArray, st: Double, g: Float) { d = data; pos = 0.0; step = st; gain = g; fade = 0; rate = 1f; target = 1f; lpCoef = 1f; lpState = 0f; lp2 = 0f; env = 1f; dec = 1f; lpTarget = 1f; lpSlew = 0f }
         fun copyFrom(o: SmpPlayer) { d = o.d; pos = o.pos; step = o.step * o.rate; gain = o.gain; rate = 1f; target = 1f }
         fun next(): Float {
             val a = d ?: return 0f
@@ -58,6 +59,7 @@ class GuitarSynth {
             pos += step * rate
             if (fade > 0) { y *= fade.toFloat() / fadeLen; if (--fade == 0) d = null }
             if (dec < 1f) { y *= env; env *= dec; if (env < 0.003f) d = null }
+            if (lpSlew > 0f) lpCoef += (lpTarget - lpCoef) * lpSlew
             if (lpCoef < 1f) { lpState += lpCoef * (y - lpState); lp2 += lpCoef * (lpState - lp2); y = lp2 }
             return y
         }
@@ -213,7 +215,7 @@ class GuitarSynth {
         val wait = (delayMs * sr / 1000f).toInt()
         val k = semis.coerceIn(0, SampleBank.maxFret(string))
         // recorded layers: 0 = finger (dark/soft), 1 = medium pick, 2 = hard pick (bright)
-        val want = if (mute) 0                                    // palm-muted notes: the soft, dark finger recording
+        val want = if (mute) 1                                    // muted notes: the light-pick recording (keeps the natural attack)
                    else if (down) { if (vel < 0.30f) 0 else if (vel < 0.72f) 1 else 2 }
                    else           { if (vel < 0.60f) 0 else if (vel < 0.95f) 1 else 2 }
         var layer = want
@@ -274,12 +276,14 @@ class GuitarSynth {
                 v.scratch(0.30f * c.vel, 0.75f, (0.025 * sr).toInt())
             }
             1 -> {
-                // palm mute: the real (soft finger) note with the highs choked off in proportion to its pitch,
-                // dying away in ~70 ms like a hand resting on the strings
+                // muted string: the real note, but the hand damps it the way it really does: the attack is left alone,
+                // then the highs die first (the dulling closes over ~40 ms) and the whole note stops within ~60 ms
                 if (c.smp != null) {
-                    v.playSample(c.smp, c.step, c.gain * 1.4f)
-                    v.cur.dec = exp(-1.0 / (0.07 * sr)).toFloat()
-                    v.cur.lpCoef = lowpassFor(c.freq, 7.0, 900.0, 4000.0)
+                    v.playSample(c.smp, c.step, c.gain * 1.2f)
+                    v.cur.dec = exp(-1.0 / (0.06 * sr)).toFloat()
+                    v.cur.lpCoef = 0.85f
+                    v.cur.lpTarget = lowpassFor(c.freq, 4.0, 600.0, 2500.0)
+                    v.cur.lpSlew = 0.0007f
                 } else v.damp()
             }
             else -> if (c.smp != null) v.playSample(c.smp, c.step, c.gain) else v.pluck(sr, c.freq, c.vel)

@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <!-- Android 8-11 fallback. Android 12+ uses the wallpaper colours (values-v31). -->
-    <color name="ic_launcher_background">#6B4E50</color>
-    <color name="ic_launcher_foreground">#F9D9D9</color>
-</resources>

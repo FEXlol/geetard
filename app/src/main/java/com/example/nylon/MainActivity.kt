@@ -130,7 +130,7 @@ class GuitarState(private val synth: GuitarSynth, initialSlots: List<Pair<Int, I
         else {
             var lo = -1; var hi = -1; var cnt = 0
             for (s in 0..5) if (c[s] == mn) { cnt++; if (lo < 0) lo = s; hi = s }
-            if (cnt >= 2 && hi - lo >= 2 && (lo..hi).all { c[it] >= mn }) intArrayOf(mn, 5 - hi, 5 - lo) else null
+            if (cnt >= 2 && hi - lo >= 3 && (lo..hi).all { c[it] >= mn }) intArrayOf(mn, 5 - hi, 5 - lo) else null   // a real barre covers 4+ strings (D = three separate fingers)
         }
     }
 

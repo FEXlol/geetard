@@ -64,7 +64,7 @@ import kotlin.math.sin
 const val VISIBLE = 5f      // frets visible at once (bigger touch targets)
 const val TOTAL = 22        // frets on the neck
 const val MAX_BEND_ROWS = 0.8f   // furthest a bent string can be pulled, in string-spacings (stays clear of the next string)
-const val MAX_CAPO = 9
+const val MAX_CAPO = 12
 const val MAX_SLOTS = 24    // chord buttons at the top (6 are shown at once, the rest scroll)
 val NOTES = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 
@@ -98,6 +98,8 @@ class GuitarState(private val synth: GuitarSynth, initialSlots: List<Pair<Int, I
     var barreMode by mutableStateOf(false)                    // barre button: dragging across strings makes a barre (otherwise a drag bends)
     var muteOn by mutableStateOf(false)                       // mute button: strums/plucks come out as dead, rubbing sounds
     private val lastDown = BooleanArray(6)                    // direction of each string's last stroke, so repeats alternate down/up
+    private val pluckFret = IntArray(6) { -1 }                // fret each string was last plucked at (slides are measured from here)
+    private val pluckNanos = LongArray(6)
     var autoFret by mutableStateOf(true)                      // chord shape is fretted for you
     var touched by mutableStateOf<Map<Int, Int>>(emptyMap())  // string -> fret held by your fingers
     var barres by mutableStateOf<List<IntArray>>(emptyList()) // your barres: [fret, topRow, bottomRow]
@@ -216,7 +218,18 @@ class GuitarState(private val synth: GuitarSynth, initialSlots: List<Pair<Int, I
         // semis = which recorded note this is relative to a standard-tuned open string (fret + tuning offset)
         synth.pluck(s, freq(s, fret), vel, delayMs, offsets[s] + fret, cents, d, muteOn)
         val now = System.nanoTime() + (delayMs * 1e6f).toLong()
+        pluckFret[s] = fret; pluckNanos[s] = now
         stamps[s] = now; amps[s] = if (muteOn) vel * 0.25f else vel; lastAny = now
+    }
+    /** a finger slid to [fretIn] on string [s]: the note that is ringing carries on at the new pitch (no new pluck).
+     *  Only when there is nothing left to carry (dead, too far away to sound natural, muted) is a new note played. */
+    fun slideTo(s: Int, fretIn: Int, vel: Float = 0.6f) {
+        val fret = max(fretIn, capo)
+        val base = pluckFret[s]
+        val age = (System.nanoTime() - pluckNanos[s]) / 1e9
+        if (muteOn || base < 0 || age > 2.5 || abs(fret - base) > 7) { playAt(s, fret, vel, 0f, true); return }
+        synth.slide(s, (fret - base).toFloat())
+        lastAny = System.nanoTime()
     }
     /** slap the strings: the notes that are actually fretted right now (chord or your fingers), low string to high */
     fun slap(vel: Float = 0.9f) {
@@ -429,9 +442,9 @@ fun ControlStrip(state: GuitarState, modifier: Modifier) {
             Modifier.clickable(role = Role.Switch) { state.setMute(!state.muteOn) })
         StripButton("Slap", false, Modifier.weight(1f).fillMaxHeight(),
             Modifier.pointerInput(Unit) { detectTapGestures(onPress = { state.slap() }) })
-        // tap = capo one fret higher (wraps to off after the top), long-press = off
+        // tap = put the capo on (at the first fret you can see) or take it off; drag the bar on the neck to move it
         StripButton(if (state.capo == 0) "Capo" else "Capo ${state.capo}", state.capo > 0, Modifier.weight(1f).fillMaxHeight(),
-            Modifier.combinedClickable(onClick = { state.capo = (state.capo + 1) % (MAX_CAPO + 1) }, onLongClick = { state.capo = 0 }))
+            Modifier.clickable { state.capo = if (state.capo > 0) 0 else max(1, floor(state.scroll).toInt() + 1) })
     }
 }
 
@@ -528,6 +541,7 @@ fun Fretboard(state: GuitarState, modifier: Modifier) {
     Canvas(modifier.pointerInput(Unit) {
         awaitPointerEventScope {
             val touches = HashMap<PointerId, Touch>()
+            val capoPtrs = HashSet<PointerId>()                  // fingers that are dragging the capo
             while (true) {
                 val ev = awaitPointerEvent()
                 val w = size.width.toFloat(); val h = size.height.toFloat()
@@ -538,7 +552,14 @@ fun Fretboard(state: GuitarState, modifier: Modifier) {
                 for (c in ev.changes) {
                     if (c.pressed) {
                         val t = touches[c.id]
-                        if (t == null) {
+                        if (c.id in capoPtrs) {
+                            // dragging the capo: it follows your finger fret by fret; drag it off the nut to take it off
+                            val raw = c.position.x / fw + scrollNow + 0.5f
+                            state.capo = if (raw < 0.6f) 0 else Math.round(raw).coerceIn(1, MAX_CAPO)
+                        } else if (t == null && state.capo > 0 &&
+                            abs(c.position.x - (state.capo - 0.5f - scrollNow) * fw) <= min(rowH * 0.4f, fw * 0.32f) * 1.4f) {
+                            capoPtrs.add(c.id)                    // touched the capo bar: grab it
+                        } else if (t == null) {
                             // the note under the finger is fixed from now until it lifts
                             val row = rowAt(c.position.y)
                             val fret = ((c.position.x / fw + scrollNow).toInt() + 1).coerceIn(1, TOTAL)
@@ -552,8 +573,7 @@ fun Fretboard(state: GuitarState, modifier: Modifier) {
                                 val nf = ((c.position.x / fw + scrollNow).toInt() + 1).coerceIn(1, TOTAL)
                                 if (nf != t.fret) {
                                     t.fret = nf
-                                    var j = 0
-                                    for (r in min(t.row0, t.row1)..max(t.row0, t.row1)) state.playAt(5 - r, nf, 0.6f, j++ * 9f, true)
+                                    for (r in min(t.row0, t.row1)..max(t.row0, t.row1)) state.slideTo(5 - r, nf)
                                 }
                             }
                             val pull = if (slide) abs(dy) else hypot(dx, dy)     // while sliding, only an up/down pull bends
@@ -580,6 +600,7 @@ fun Fretboard(state: GuitarState, modifier: Modifier) {
                             }
                         }
                     } else {
+                        capoPtrs.remove(c.id)
                         val t = touches.remove(c.id)
                         if (t != null && t.mode == 2) state.endBend(5 - t.row0)
                     }
@@ -776,7 +797,7 @@ fun TuningSheet(state: GuitarState, onDismiss: () -> Unit) {
                 }
                 Switch(checked = state.autoFret, onCheckedChange = { state.autoFret = it })
             }
-            Text("Chords: tap a slot at the top to switch chords, long-press a slot to change or remove it, tap + to add one. Touch a string with a finger to override the chord on that string (the note stays put until you lift). Turn on Barre (under the strings), then drag across several strings to barre. With Barre off, dragging a held finger up or down bends the string; with sound on press, dragging along the neck slides through the notes. Mute chokes the notes you are fretting into short, dull palm-muted ones; Slap hits the fretted notes hard and short with a thump. Playing the same note repeatedly alternates down and up strokes.",
+            Text("Chords: tap a slot at the top to switch chords, long-press a slot to change or remove it, tap + to add one. Touch a string with a finger to override the chord on that string (the note stays put until you lift). Turn on Barre (under the strings), then drag across several strings to barre. With Barre off, dragging a held finger up or down bends the string; with sound on press, dragging along the neck slides through the notes. Drag the capo bar along the neck to move it (drag it off the nut to remove it). Mute chokes the notes you are fretting into short, dull palm-muted ones; Slap hits the fretted notes hard and short with a thump. Playing the same note repeatedly alternates down and up strokes.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
             Text("Tuning", style = MaterialTheme.typography.titleMedium)

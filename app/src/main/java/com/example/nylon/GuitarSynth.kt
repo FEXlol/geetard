@@ -34,7 +34,7 @@ class GuitarSynth {
     private val LAYER_TRIM = floatArrayOf(1.1f, 0.9f, 0.55f)     // evens out loudness between the recorded layers
 
     /** kind: 0 = normal pluck, 1 = muted hit (dead note / palm mute), 2 = slap hit on one string,
-     *  3 = damp (stop the string ringing), 4 = body thump of a slap */
+     *  3 = damp (stop the string ringing), 4 = body thump of a slap, 5 = slide the ringing note (vel = semitones) */
     private class Cmd(val s: Int, val freq: Double, val vel: Float, var wait: Int,
                       val smp: ShortArray? = null, val step: Double = 1.0, val gain: Float = 0f, val kind: Int = 0)
 
@@ -157,6 +157,7 @@ class GuitarSynth {
         fun playSample(data: ShortArray, step: Double, gain: Float) {
             // the previous note on this string is damped quickly (~10 ms) instead of cut, so no click
             if (cur.d != null) { old.copyFrom(cur); old.fadeLen = 441; old.fade = 441 }
+            slideSemis = 0f                                   // a fresh pluck starts from its own pitch
             cur.start(data, step, gain)
             active = false                                   // silence any synthesized ring on this string
         }
@@ -181,7 +182,12 @@ class GuitarSynth {
             }
             return y
         }
-        fun bend(semis: Float) { cur.target = 2f.pow(semis / 12f) }
+        // pitch of the ringing note = its recording shifted by a bend (UI thread) and/or a slide (audio thread)
+        @Volatile var bendSemis = 0f
+        @Volatile var slideSemis = 0f
+        fun bend(semis: Float) { bendSemis = semis; cur.target = 2f.pow((semis + slideSemis) / 12f) }
+        /** the finger slid to another fret: the SAME note carries on at the new pitch (it glides, no new pluck) */
+        fun slide(delta: Float) { slideSemis = delta; cur.target = 2f.pow((bendSemis + delta) / 12f) }
         val l1 = Loop(); val l2 = Loop()
         var active = false
         var env = 0f; var age = 0
@@ -262,6 +268,9 @@ class GuitarSynth {
     /** the low "thump" of the hand hitting the body, adds to a slap */
     fun thump(vel: Float) { queue.add(Cmd(0, 0.0, vel, 0, kind = 4)) }
 
+    /** slide the note already ringing on [string] to [delta] semitones from where it was plucked (no new pluck) */
+    fun slide(string: Int, delta: Float) { queue.add(Cmd(string, 0.0, delta, 0, kind = 5)) }
+
     /** stop one string ringing (its note is changing) */
     fun dampString(string: Int) { queue.add(Cmd(string, 0.0, 0f, 0, kind = 3)) }
 
@@ -279,6 +288,7 @@ class GuitarSynth {
         val v = voices[c.s]
         when (c.kind) {
             3 -> v.damp()
+            5 -> if (v.cur.d != null) v.slide(c.vel)
             4 -> { thumpAmp = 0.7f * c.vel; thumpPhase = 0.0 }
             2 -> {
                 // slap: the real note hit hard by a flat hand: very short, dull, plus the "smack" of the hand itself

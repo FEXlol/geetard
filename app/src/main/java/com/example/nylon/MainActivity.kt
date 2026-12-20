@@ -539,26 +539,15 @@ fun Fretboard(state: GuitarState, modifier: Modifier) {
             if (k == 0) drawRect(Color(0xFFF2EBD3), Offset(x - 8.dp.toPx(), 0f), Size(8.dp.toPx(), size.height))
             else if (k <= TOTAL) drawLine(Color(0xFFB8BCC2), Offset(x, 0f), Offset(x, size.height), 3.dp.toPx())
         }
-        // the bent string drags the strings on BOTH sides of it along: each one kinks in the same V around
-        // your finger, a bit less the further away it is
-        val disp = FloatArray(6); val kinkFret = IntArray(6)
-        for ((bs, bdy) in state.bendDy) {
-            val f0 = state.touched[bs] ?: continue
-            val br = 5 - bs
-            for (r in 0..5) {
-                val d = bdy * 0.6f.pow(abs(r - br))
-                if (abs(d) > abs(disp[r])) { disp[r] = d; kinkFret[r] = f0 }
-            }
-        }
         for (r in 0..5) {
             val s = 5 - r; val y = (r + 0.5f) * rowH
             val col = if (s < 3) wound else clear
-            val dy = disp[r]
-            val f = kinkFret[r]
-            if (dy == 0f || f < 1) drawLine(col, Offset(0f, y), Offset(size.width, y), thick[s].dp.toPx())
-            else {   // kinks around the finger in a V (nut side flat until the fret, then in to the finger, then back out)
+            val dy = state.bendDy[s]
+            val f = state.touched[s]
+            if (dy == null || f == null) drawLine(col, Offset(0f, y), Offset(size.width, y), thick[s].dp.toPx())
+            else {   // a bent string is a V: the stretch from the nut slopes straight into your finger, then back out to the bridge
                 val p = Path().apply {
-                    moveTo(0f, y); lineTo((f - 1 - scroll) * fw, y)
+                    moveTo(0f, y)
                     lineTo((f - 0.5f - scroll) * fw, y + dy); lineTo(size.width, y)
                 }
                 drawPath(p, col, style = Stroke(thick[s].dp.toPx(), join = androidx.compose.ui.graphics.StrokeJoin.Round))

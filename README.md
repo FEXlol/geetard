@@ -1,3 +1,3 @@
 # geetard
 
-vibecoded material 3 expressive guitar app
+vibecoded material 3 (expressive?) guitar app

@@ -849,11 +849,6 @@ fun TuningSheet(state: GuitarState, onDismiss: () -> Unit) {
                     FilledIconButton(onClick = { state.playAt(s, 0, 0.8f, ignoreCapo = true) }) { Text("▶") }
                 }
             }
-            Text("Capo: ${if (state.capo == 0) "off" else "fret ${state.capo}"}", style = MaterialTheme.typography.labelLarge)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                FilledTonalIconButton(onClick = { state.capo = (state.capo - 1).coerceAtLeast(0) }) { Text("−") }
-                FilledTonalIconButton(onClick = { state.capo = (state.capo + 1).coerceAtMost(MAX_CAPO) }) { Text("+") }
-            }
             Text("Fine tune: ${"%+.0f".format(state.cents)} cents", style = MaterialTheme.typography.labelLarge)
             Slider(value = state.cents, onValueChange = { state.cents = it }, valueRange = -50f..50f)
             Spacer(Modifier.height(24.dp))

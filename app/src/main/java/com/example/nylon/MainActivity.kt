@@ -62,7 +62,7 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
 
-const val VISIBLE = 5f      // frets visible at once (bigger touch targets)
+const val NUT_FRETS = 4f    // how many frets fit on screen when the neck is at the nut (fewer = bigger frets near the nut)
 const val TOTAL = 22        // frets on the neck
 const val MAX_BEND_ROWS = 0.8f   // furthest a bent string can be pulled, in string-spacings (stays clear of the next string)
 const val MAX_CAPO = TOTAL
@@ -72,9 +72,9 @@ const val MAX_CAPO = TOTAL
 fun fretPos(f: Float): Float = 1f - 2f.pow(-f / 12f)
 /** the opposite: which (fractional) fret sits at distance [d] from the nut */
 fun fretAt(d: Float): Float = -12f * ln(1f - d.coerceAtMost(0.99f)) / ln(2f)
-/** the length of neck on screen is always the same: as long as the first 5 frets. Near the nut that is 5 big frets,
- *  higher up the same length holds more, smaller ones (like a real guitar). */
-val WINDOW = fretPos(VISIBLE)
+/** the length of neck on screen is always the same: as long as the first [NUT_FRETS] frets. Near the nut that is
+ *  a few big frets, higher up the same length holds more, smaller ones (like a real guitar). */
+val WINDOW = fretPos(NUT_FRETS)
 /** how far the neck can scroll (in fret units) so the last fret ends at the right edge */
 val MAX_SCROLL = fretAt(fretPos(TOTAL.toFloat()) - WINDOW)
 const val MAX_SLOTS = 24    // chord buttons at the top (6 are shown at once, the rest scroll)
@@ -191,7 +191,7 @@ class GuitarState(private val synth: GuitarSynth, initialSlots: List<Pair<Int, I
         var mx = 0; var mn = Int.MAX_VALUE
         for (f in c) { if (f < 0) continue; val g = f + shift; if (g > 0) { mx = max(mx, g); mn = min(mn, g) } }
         if (mx == 0) return null
-        val target = if (mx <= VISIBLE.toInt()) 0f else (mn - 1).toFloat()
+        val target = if (mx <= NUT_FRETS.toInt()) 0f else (mn - 1).toFloat()
         return target.coerceIn(0f, MAX_SCROLL)
     }
 

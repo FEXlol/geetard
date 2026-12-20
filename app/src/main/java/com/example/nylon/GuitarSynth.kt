@@ -8,6 +8,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.pow
@@ -43,8 +44,9 @@ class GuitarSynth {
         @Volatile var target = 1f              // pitch-bend rate set from the UI thread (1 = no bend)
         var rate = 1f                          // glides towards target so a bend never "zippers"
         var fade = 0; var fadeLen = 1          // >0 while being faded out (string re-plucked)
-        var lpCoef = 1f; var lpState = 0f      // < 1 = dulls the sound (used for palm-muted notes)
-        fun start(data: ShortArray, st: Double, g: Float) { d = data; pos = 0.0; step = st; gain = g; fade = 0; rate = 1f; target = 1f; lpCoef = 1f; lpState = 0f }
+        var lpCoef = 1f; var lpState = 0f; var lp2 = 0f   // < 1 = dulls the sound (two poles, used for muted notes / slaps)
+        var env = 1f; var dec = 1f                          // < 1 = the note dies away exponentially (choked by the hand)
+        fun start(data: ShortArray, st: Double, g: Float) { d = data; pos = 0.0; step = st; gain = g; fade = 0; rate = 1f; target = 1f; lpCoef = 1f; lpState = 0f; lp2 = 0f; env = 1f; dec = 1f }
         fun copyFrom(o: SmpPlayer) { d = o.d; pos = o.pos; step = o.step * o.rate; gain = o.gain; rate = 1f; target = 1f }
         fun next(): Float {
             val a = d ?: return 0f
@@ -55,7 +57,8 @@ class GuitarSynth {
             if (rate != target) rate += (target - rate) * 0.0015f
             pos += step * rate
             if (fade > 0) { y *= fade.toFloat() / fadeLen; if (--fade == 0) d = null }
-            if (lpCoef < 1f) { lpState += lpCoef * (y - lpState); y = lpState }
+            if (dec < 1f) { y *= env; env *= dec; if (env < 0.003f) d = null }
+            if (lpCoef < 1f) { lpState += lpCoef * (y - lpState); lp2 += lpCoef * (lpState - lp2); y = lp2 }
             return y
         }
     }
@@ -210,8 +213,9 @@ class GuitarSynth {
         val wait = (delayMs * sr / 1000f).toInt()
         val k = semis.coerceIn(0, SampleBank.maxFret(string))
         // recorded layers: 0 = finger (dark/soft), 1 = medium pick, 2 = hard pick (bright)
-        val want = if (down) { if (vel < 0.30f) 0 else if (vel < 0.72f) 1 else 2 }
-                   else      { if (vel < 0.60f) 0 else if (vel < 0.95f) 1 else 2 }
+        val want = if (mute) 0                                    // palm-muted notes: the soft, dark finger recording
+                   else if (down) { if (vel < 0.30f) 0 else if (vel < 0.72f) 1 else 2 }
+                   else           { if (vel < 0.60f) 0 else if (vel < 0.95f) 1 else 2 }
         var layer = want
         var data = bank.get(layer, string, k)
         if (data == null) {                                       // not decoded yet: nearest layer that is
@@ -232,14 +236,14 @@ class GuitarSynth {
 
     /** slap: one string of the slap. Uses the real recording of the note being fretted (hardest layer),
      *  cut short and dulled like the flat of a hand hitting the strings. */
-    fun slapNote(string: Int, semis: Int, cents: Float, vel: Float, delayMs: Float = 0f) {
+    fun slapNote(string: Int, freq: Double, semis: Int, cents: Float, vel: Float, delayMs: Float = 0f) {
         val wait = (delayMs * sr / 1000f).toInt()
         val k = semis.coerceIn(0, SampleBank.maxFret(string))
         var data: ShortArray? = null; var layer = 2
         for (alt in intArrayOf(2, 1, 0)) { data = bank.get(alt, string, k); if (data != null) { layer = alt; break } }
-        if (data == null) { queue.add(Cmd(string, 0.0, vel, wait, kind = 2)); return }
+        if (data == null) { queue.add(Cmd(string, freq, vel, wait, kind = 2)); return }
         val step = 2.0.pow(((semis - k) + cents / 100.0) / 12.0) * SampleBank.RATE / sr
-        queue.add(Cmd(string, 0.0, vel, wait, data, step, (0.9f + 0.4f * vel) * LAYER_TRIM[layer] * smpGain, 2))
+        queue.add(Cmd(string, freq, vel, wait, data, step, (0.9f + 0.4f * vel) * LAYER_TRIM[layer] * smpGain, 2))
     }
 
     /** the low "thump" of the hand hitting the body, adds to a slap */
@@ -251,24 +255,31 @@ class GuitarSynth {
     // body thump of a slap (audio thread only)
     private var thumpAmp = 0f; private var thumpPhase = 0.0
 
+    /** one-pole low-pass coefficient with the cutoff set relative to the note: [mult] x pitch, kept within lo..hi Hz */
+    private fun lowpassFor(f: Double, mult: Double, lo: Double, hi: Double): Float =
+        (1.0 - exp(-2 * PI * (f * mult).coerceIn(lo, hi) / sr)).toFloat()
+
     private fun trigger(c: Cmd) {
         val v = voices[c.s]
         when (c.kind) {
             3 -> v.damp()
-            4 -> { thumpAmp = 0.3f * c.vel; thumpPhase = 0.0 }
+            4 -> { thumpAmp = 0.5f * c.vel; thumpPhase = 0.0 }
             2 -> {
-                // slap: the real note, hard and short, dulled, with just a hint of hand noise
+                // slap: the real note hit hard by a flat hand: very short, dull, plus the "smack" of the hand itself
                 if (c.smp != null) {
                     v.playSample(c.smp, c.step, c.gain)
-                    v.cur.fadeLen = 2600; v.cur.fade = 2600; v.cur.lpCoef = 0.7f
+                    v.cur.dec = exp(-1.0 / (0.028 * sr)).toFloat()
+                    v.cur.lpCoef = lowpassFor(c.freq, 5.0, 500.0, 3500.0)
                 } else v.damp()
-                v.scratch(0.10f * c.vel, 0.5f, (0.035 * sr).toInt())
+                v.scratch(0.12f * c.vel, 0.55f, (0.03 * sr).toInt())
             }
             1 -> {
-                // muted (palm mute): the real note, quickly choked and dulled so only a short "thunk" of it is left
+                // palm mute: the real (soft finger) note with the highs choked off in proportion to its pitch,
+                // dying away in ~50 ms like a hand resting on the strings
                 if (c.smp != null) {
-                    v.playSample(c.smp, c.step, c.gain * 0.9f)
-                    v.cur.fadeLen = 4000; v.cur.fade = 4000; v.cur.lpCoef = 0.22f
+                    v.playSample(c.smp, c.step, c.gain * 1.4f)
+                    v.cur.dec = exp(-1.0 / (0.05 * sr)).toFloat()
+                    v.cur.lpCoef = lowpassFor(c.freq, 2.5, 250.0, 1400.0)
                 } else v.damp()
             }
             else -> if (c.smp != null) v.playSample(c.smp, c.step, c.gain) else v.pluck(sr, c.freq, c.vel)
@@ -320,7 +331,7 @@ class GuitarSynth {
                     if (thumpAmp > 1e-4f) {
                         smp += sin(thumpPhase).toFloat() * thumpAmp
                         thumpPhase += 2 * PI * (80.0 + 70.0 * thumpAmp) / sr
-                        thumpAmp *= 0.9993f
+                        thumpAmp *= 0.9990f
                     }
                     var m = s
                     for (j in modes.indices) m += gains[j] * modes[j].process(s)

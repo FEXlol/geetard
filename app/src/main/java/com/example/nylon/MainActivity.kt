@@ -214,8 +214,8 @@ class GuitarState(private val synth: GuitarSynth, initialSlots: List<Pair<Int, I
         for (s in 0..5) {
             val f = effective(s)
             if (f < 0) continue                                   // muted in the chord shape
-            synth.slapNote(s, offsets[s] + f, cents, vel, j * 3f)
-            val now = System.nanoTime() + (j * 3e6f).toLong()
+            synth.slapNote(s, freq(s, f), offsets[s] + f, cents, vel, j * 1.2f)
+            val now = System.nanoTime() + (j * 1.2e6f).toLong()
             stamps[s] = now; amps[s] = vel * 0.4f; lastAny = now
             j++
         }
@@ -487,7 +487,7 @@ private fun DrawScope.finger(tm: TextMeasurer, text: String, cx: Float, cy: Floa
 }
 
 /** one finger on the fretboard */
-private class Touch(val row0: Int, val fret: Int, var downX: Float, var downY: Float, val downT: Long) {
+private class Touch(val row0: Int, val fret: Int, val downX: Float, val downY: Float) {
     var row1 = row0            // the other end of a barre
     var mode = 0               // 0 = just pressed, 1 = barre (Barre button on + drag across strings), 2 = bend (any drag)
 }
@@ -511,7 +511,7 @@ fun Fretboard(state: GuitarState, modifier: Modifier) {
                 val w = size.width.toFloat(); val h = size.height.toFloat()
                 val fw = w / VISIBLE; val rowH = h / 6f
                 val slop = 8.dp.toPx()                            // barre drag threshold
-                val bendSlop = 18.dp.toPx()                       // a bend needs a real, deliberate drag
+                val bendSlop = 36.dp.toPx()                       // a bend needs a big, deliberate drag
                 fun rowAt(y: Float) = (y / h * 6).toInt().coerceIn(0, 5)
                 for (c in ev.changes) {
                     if (c.pressed) {
@@ -520,14 +520,9 @@ fun Fretboard(state: GuitarState, modifier: Modifier) {
                             // the note under the finger is fixed from now until it lifts
                             val row = rowAt(c.position.y)
                             val fret = ((c.position.x / fw + scrollNow).toInt() + 1).coerceIn(1, TOTAL)
-                            touches[c.id] = Touch(row, fret, c.position.x, c.position.y, c.uptimeMillis)
+                            touches[c.id] = Touch(row, fret, c.position.x, c.position.y)
                             if (state.soundOnTouch) state.playAt(5 - row, fret, 0.7f)
                         } else {
-                            // while a finger is still settling onto the fret (first 0.2 s) any wobble is ignored,
-                            // so placing chord fingers never bends a string by accident
-                            if (t.mode == 0 && !state.barreMode && c.uptimeMillis - t.downT < 200L) {
-                                t.downX = c.position.x; t.downY = c.position.y
-                            }
                             val dy = c.position.y - t.downY
                             val dx = c.position.x - t.downX
                             if (t.mode == 0) {

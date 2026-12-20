@@ -253,7 +253,7 @@ class GuitarSynth {
         val downLayer = if (vel < 0.30f) 0 else if (vel < 0.72f) 1 else 2
         val want = if (mute) (if (freq > 250.0) 0 else 1)       // muted: light-pick recording; treble notes use the darker finger one
                    else if (down) downLayer
-                   else max(0, downLayer - 1)
+                   else max(min(1, downLayer), downLayer - 1)   // same rule on every string so a strum sounds even: an up-stroke is one layer lighter but never drops to the muddy finger recording
         var layer = want
         var data = bank.get(layer, string, k)
         if (data == null) {                                       // not decoded yet: nearest layer that is

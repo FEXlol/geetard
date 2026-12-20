@@ -348,7 +348,7 @@ fun GuitarApp(state: GuitarState) {
     Surface(Modifier.fillMaxSize(), color = cs.surface) {
         Column(
             Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout)
-                .padding(horizontal = 24.dp, vertical = 14.dp)           // keeps the buttons clear of rounded screen corners
+                .padding(horizontal = 18.dp, vertical = 10.dp)           // keeps the buttons clear of rounded screen corners
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {

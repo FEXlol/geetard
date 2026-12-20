@@ -215,6 +215,11 @@ class GuitarSynth {
     private val voices = Array(6) { Voice() }
     private val queue = ConcurrentLinkedQueue<Cmd>()
     @Volatile private var running = false
+    @Volatile private var underrunTotal = 0
+    @Volatile private var bufFrames = 0
+    @Volatile private var badWrites = 0
+    /** one line about the audio engine, for finding glitches (shown at the bottom of the Tune sheet) */
+    fun status(): String = "audio $sr Hz, chunk $burst, buffer $bufFrames frames, underruns $underrunTotal, write errors $badWrites, samples ready ${bank.loaded}"
     private var thread: Thread? = null
 
     /** Start decoding the bundled nylon recordings in the background (safe to call more than once). */
@@ -344,8 +349,9 @@ class GuitarSynth {
                 .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
                 .build()
             val capacity = track.bufferCapacityInFrames
-            track.bufferSizeInFrames = min(capacity, max(minBuf / 4, 2 * burst))   // as small as the phone allows; grows by itself if it ever runs dry
+            track.bufferSizeInFrames = min(capacity, max(minBuf / 4, 4 * burst))   // as small as the phone allows; grows by itself if it ever runs dry
             var lastUnderruns = 0
+            bufFrames = track.bufferSizeInFrames
             track.play()
             // classical-guitar body modes: air resonance, top plate, and a few higher plate modes
             val modes = arrayOf(
@@ -382,17 +388,19 @@ class GuitarSynth {
                     lpState += 0.6f * (m - lpState)               // soft top roll-off (~6 kHz)
                     // limiter: a loud strum used to be squashed by tanh (heard as crackle/fuzz). Now the level is
                     // pulled down smoothly instead, and tanh only catches what's left.
-                    val x = (lpState * 0.6f + smp) * 0.85f
+                    var x = (lpState * 0.6f + smp) * 0.85f
+                    if (!x.isFinite()) x = 0f                      // never let one bad sample poison the output
                     val a = abs(x)
                     val need = if (a > 0.9f) 0.9f / a else 1f
                     lim = if (need < lim) lim + (need - lim) * 0.3f else lim + (1f - lim) * 0.0004f
                     out[i] = tanh(x * lim)
                 }
-                track.write(out, 0, out.size, AudioTrack.WRITE_BLOCKING)
-                val under = track.underrunCount                    // ran dry? give it a little more buffer (only as much as needed)
+                if (track.write(out, 0, out.size, AudioTrack.WRITE_BLOCKING) < out.size) badWrites++
+                val under = track.underrunCount
+                underrunTotal = under                    // ran dry? give it a little more buffer (only as much as needed)
                 if (under > lastUnderruns) {
                     lastUnderruns = under
-                    track.bufferSizeInFrames = min(capacity, track.bufferSizeInFrames + burst)
+                    track.bufferSizeInFrames = min(capacity, track.bufferSizeInFrames + burst); bufFrames = track.bufferSizeInFrames
                 }
             }
             track.stop(); track.release()

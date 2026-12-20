@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -197,12 +198,18 @@ class GuitarState(private val synth: GuitarSynth, initialSlots: List<Pair<Int, I
 
     /** pick a chord slot (-1 = none); the neck jumps straight to its shape */
     fun select(i: Int) {
-        val before = IntArray(6) { effective(it) }
-        sel = i
-        val after = IntArray(6) { effective(it) }
-        for (s in 0..5) if (before[s] != after[s]) synth.dampString(s)   // a string whose note changes stops ringing right away
+        sel = i                                       // (old notes ring on and are replaced as the new chord is struck, like a real guitar)
         val sl = slots.getOrNull(i) ?: return
         ChordFinder.findCached(openPcs(), sl.first, sl.second)?.let { c -> scrollFor(c, capo)?.let { scroll = it } }
+    }
+
+    /** like [select], but if the chord has never been worked out the search runs in the background first, so a tap
+     *  can never freeze the screen (and with it your strumming) while it thinks */
+    fun requestSelect(i: Int, scope: CoroutineScope) {
+        val sl = slots.getOrNull(i)
+        if (sl == null || ChordFinder.isCached(openPcs(), sl.first, sl.second)) { select(i); return }
+        val open = openPcs()
+        scope.launch { withContext(Dispatchers.Default) { ChordFinder.findCached(open, sl.first, sl.second) }; select(i) }
     }
 
     /** work the chord finder for every slot ahead of time (call off the main thread with a snapshot) */
@@ -256,6 +263,7 @@ class GuitarState(private val synth: GuitarSynth, initialSlots: List<Pair<Int, I
         }
         synth.thump(vel)
     }
+    fun audioStatus(): String = synth.status()
     fun setMute(on: Boolean) { muteOn = on; if (on) synth.damp() }
     fun pluck(s: Int, vel: Float, delayMs: Float = 0f, down: Boolean? = null) {
         val f = effective(s)
@@ -364,8 +372,8 @@ fun GuitarApp(state: GuitarState) {
                                 .clip(RoundedCornerShape(if (on) 14.dp else 22.dp))
                                 .background(if (on) cs.primary else cs.secondaryContainer)
                                 .combinedClickable(
-                                    onClick = { state.select(if (on) -1 else i) },
-                                    onLongClick = { state.select(i); editing = i }),
+                                    onClick = { state.requestSelect(if (on) -1 else i, scope) },
+                                    onLongClick = { state.requestSelect(i, scope); editing = i }),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(NOTES[r] + (if (q == 0) "" else ChordFinder.QUALITIES[q].first),
@@ -377,7 +385,7 @@ fun GuitarApp(state: GuitarState) {
                         Box(
                             Modifier.height(44.dp).widthIn(min = 44.dp).clip(RoundedCornerShape(22.dp))
                                 .background(cs.secondaryContainer)
-                                .clickable { state.slots.add(0 to 0); state.select(state.slots.size - 1); editing = state.sel },
+                                .clickable { state.slots.add(0 to 0); state.requestSelect(state.slots.size - 1, scope); editing = state.slots.size - 1 },
                             contentAlignment = Alignment.Center
                         ) { Text("+", style = MaterialTheme.typography.titleLarge, color = cs.onSecondaryContainer) }
                     }
@@ -851,6 +859,7 @@ fun TuningSheet(state: GuitarState, onDismiss: () -> Unit) {
             }
             Text("Fine tune: ${"%+.0f".format(state.cents)} cents", style = MaterialTheme.typography.labelLarge)
             Slider(value = state.cents, onValueChange = { state.cents = it }, valueRange = -50f..50f)
+            Text(state.audioStatus(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(24.dp))
         }
     }

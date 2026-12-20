@@ -16,6 +16,13 @@ object ChordFinder {
 
     /** Same as [find] but remembered: picking a chord is instant after the first time (or after [prewarm]).
      *  The returned array is shared, so don't modify it. */
+    /** true if this chord has already been worked out (so asking for it again is instant) */
+    fun isCached(open: IntArray, root: Int, quality: Int): Boolean {
+        var key = root * 100L + quality
+        for (o in open) key = key * 12 + o
+        return cache.containsKey(key)
+    }
+
     fun findCached(open: IntArray, root: Int, quality: Int): IntArray? {
         var key = root * 100L + quality
         for (o in open) key = key * 12 + o
@@ -41,7 +48,28 @@ object ChordFinder {
         val cur = IntArray(6)
         val opts = Array(6) { IntArray(6) }
         val nOpts = IntArray(6)
-        val idx = IntArray(6)
+        // Same enumeration order as trying every combination, but shapes that could never be valid
+        // (a muted string in the middle of played ones) are skipped as soon as they appear: far faster.
+        // st: 0 = still on leading muted strings, 1 = playing, 2 = trailing muted strings
+        fun dfs(s: Int, st: Int, strict: Boolean) {
+            if (s == 6) {
+                if (st == 0) return
+                val sc = score(cur, open, root, strict, req, minPlayed)
+                if (sc > bestScore) {
+                    bestScore = sc
+                    var first = 0; while (cur[first] < 0) first++
+                    var last = 5; while (cur[last] < 0) last--
+                    best = IntArray(6) { if (it in first..last) cur[it] else -1 }
+                }
+                return
+            }
+            for (k in 0 until nOpts[s]) {
+                val f = opts[s][k]
+                val ns = if (f < 0) (if (st == 0) 0 else 2) else (if (st == 2) continue else 1)
+                cur[s] = f
+                dfs(s + 1, ns, strict)
+            }
+        }
         for (strict in booleanArrayOf(true, false)) {
             for (w in 0..10) {
                 val lo = if (w == 0) 0 else w
@@ -51,21 +79,8 @@ object ChordFinder {
                     opts[s][n++] = -1
                     for (f in lo..hi) if ((tones shr ((open[s] + f) % 12)) and 1 == 1) opts[s][n++] = f
                     nOpts[s] = n
-                    idx[s] = 0
                 }
-                while (true) {
-                    for (s in 0..5) cur[s] = opts[s][idx[s]]
-                    val sc = score(cur, open, root, strict, req, minPlayed)
-                    if (sc > bestScore) {
-                        bestScore = sc
-                        var first = 0; while (cur[first] < 0) first++
-                        var last = 5; while (cur[last] < 0) last--
-                        best = IntArray(6) { if (it in first..last) cur[it] else -1 }
-                    }
-                    var p = 5
-                    while (p >= 0) { idx[p]++; if (idx[p] < nOpts[p]) break; idx[p] = 0; p-- }
-                    if (p < 0) break
-                }
+                dfs(0, 0, strict)
             }
             if (best != null) break
         }

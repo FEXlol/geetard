@@ -58,15 +58,16 @@ import kotlin.math.sin
 
 const val VISIBLE = 5f      // frets visible at once (bigger touch targets)
 const val TOTAL = 22        // frets on the neck
+const val MAX_SLOTS = 24    // chord buttons at the top (6 are shown at once, the rest scroll)
 val NOTES = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 
 val DEFAULT_SLOTS = listOf(4 to 1, 9 to 1, 11 to 2, 0 to 0, 7 to 0, 2 to 0)   // Em Am B7 C G D
 
 fun loadSlots(ctx: Context): List<Pair<Int, Int>> {
     val str = ctx.getSharedPreferences("nylon", Context.MODE_PRIVATE).getString("slots", null) ?: return DEFAULT_SLOTS
+    if (str.isBlank()) return emptyList()                       // the user removed every chord
     return try {
-        val l = str.split(",").map { val (a, b) = it.split(":"); a.toInt().coerceIn(0, 11) to b.toInt().coerceIn(0, ChordFinder.QUALITIES.size - 1) }
-        if (l.size == 6) l else DEFAULT_SLOTS
+        str.split(",").map { val (a, b) = it.split(":"); a.toInt().coerceIn(0, 11) to b.toInt().coerceIn(0, ChordFinder.QUALITIES.size - 1) }
     } catch (e: Exception) { DEFAULT_SLOTS }
 }
 
@@ -85,10 +86,26 @@ class GuitarState(private val synth: GuitarSynth, initialSlots: List<Pair<Int, I
     var tick by mutableLongStateOf(0L)
     val stamps = LongArray(6); val amps = FloatArray(6); var lastAny = 0L
 
+    /** On: chord buttons name the SHAPE, so with the whole guitar tuned down a half step, "Em" is still the
+     *  normal Em fingering (it just sounds a half step lower). Off: buttons name the sounding chord. */
+    var chordsFollowTuning by mutableStateOf(true)
+
+    /** The offset most strings share = the key the guitar is tuned to (D# tuning -> -1). Drop D etc. -> 0.
+     *  When there's no clear majority (DADGAD, Open G) real note names are used. */
+    private fun tuningShift(): Int {
+        val counts = offsets.groupingBy { it }.eachCount()
+        val top = counts.values.max()
+        val tied = counts.filter { it.value == top }.keys
+        return if (tied.size == 1) tied.first() else if (0 in tied) 0 else tied.minBy { abs(it) }
+    }
+
     /** fret per string for the selected chord: -1 muted, 0 open */
     val chord: IntArray? by derivedStateOf {
         if (rootPc < 0) null
-        else ChordFinder.find(IntArray(6) { Math.floorMod(base[it] + offsets[it], 12) }, rootPc, ChordFinder.QUALITIES[quality].second)
+        else {
+            val sh = if (chordsFollowTuning) tuningShift() else 0
+            ChordFinder.find(IntArray(6) { Math.floorMod(base[it] + offsets[it] - sh, 12) }, rootPc, ChordFinder.QUALITIES[quality].second)
+        }
     }
 
     fun chordName(): String =
@@ -176,11 +193,14 @@ fun GuitarApp(state: GuitarState) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(state.chordName(), Modifier.width(64.dp), style = MaterialTheme.typography.titleLarge, color = cs.primary)
-                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                BoxWithConstraints(Modifier.weight(1f)) {
+                  val slotW = (maxWidth - 8.dp * 5) / 6            // 6 fit on screen; more scroll sideways
+                  Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     state.slots.forEachIndexed { i, (r, q) ->
                         val on = state.sel == i
                         Box(
-                            Modifier.weight(1f).height(44.dp)
+                            Modifier.width(slotW).height(44.dp)
                                 .clip(RoundedCornerShape(if (on) 14.dp else 22.dp))
                                 .background(if (on) cs.primary else cs.secondaryContainer)
                                 .combinedClickable(
@@ -193,6 +213,15 @@ fun GuitarApp(state: GuitarState) {
                                 color = if (on) cs.onPrimary else cs.onSecondaryContainer)
                         }
                     }
+                    if (state.slots.size < MAX_SLOTS) {
+                        Box(
+                            Modifier.height(44.dp).widthIn(min = 44.dp).clip(RoundedCornerShape(22.dp))
+                                .background(cs.secondaryContainer)
+                                .clickable { state.slots.add(0 to 0); state.sel = state.slots.size - 1; editing = state.sel },
+                            contentAlignment = Alignment.Center
+                        ) { Text("+", style = MaterialTheme.typography.titleLarge, color = cs.onSecondaryContainer) }
+                    }
+                  }
                 }
                 Button(onClick = { showTuning = true }) { Text("Tune") }
             }
@@ -227,18 +256,25 @@ fun GuitarApp(state: GuitarState) {
     if (showTuning) TuningSheet(state) { showTuning = false }
     if (editing in state.slots.indices) {
         val (r, q) = state.slots[editing]
-        ChordEditDialog(r, q, { nr, nq -> state.slots[editing] = nr to nq; state.sel = editing }) { editing = -1 }
+        ChordEditDialog(r, q, { nr, nq -> state.slots[editing] = nr to nq; state.sel = editing },
+            onRemove = {
+                val i = editing
+                state.slots.removeAt(i)
+                state.sel = if (state.sel == i) -1 else if (state.sel > i) state.sel - 1 else state.sel
+                editing = -1
+            }) { editing = -1 }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ChordEditDialog(root: Int, quality: Int, onPick: (Int, Int) -> Unit, onDismiss: () -> Unit) {
+fun ChordEditDialog(root: Int, quality: Int, onPick: (Int, Int) -> Unit, onRemove: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.fillMaxWidth(0.9f),
         properties = DialogProperties(usePlatformDefaultWidth = false),
         confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
+        dismissButton = { TextButton(onClick = onRemove) { Text("Remove chord", color = MaterialTheme.colorScheme.error) } },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Root", style = MaterialTheme.typography.labelLarge)
@@ -444,10 +480,18 @@ fun TuningSheet(state: GuitarState, onDismiss: () -> Unit) {
                 Switch(checked = state.autoFret, onCheckedChange = { state.autoFret = it })
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Chord shapes follow tuning")
+                    Text("On = with the whole guitar tuned down, \"Em\" is still the normal Em shape. Off = the button names the sound, so the app finds a shape that sounds like Em.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = state.chordsFollowTuning, onCheckedChange = { state.chordsFollowTuning = it })
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Sound when touching frets", Modifier.weight(1f))
                 Switch(checked = state.soundOnTouch, onCheckedChange = { state.soundOnTouch = it })
             }
-            Text("Chords: tap a slot at the top to switch chords, long-press a slot to change it. Touch a string with a finger to override the chord on that string; drag one finger down across several strings to barre.",
+            Text("Chords: tap a slot at the top to switch chords, long-press a slot to change or remove it, tap + to add one. Touch a string with a finger to override the chord on that string; drag one finger down across several strings to barre.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
             Text("Tuning", style = MaterialTheme.typography.titleMedium)

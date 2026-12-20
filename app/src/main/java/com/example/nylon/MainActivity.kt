@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -86,11 +87,9 @@ class GuitarState(private val synth: GuitarSynth, initialSlots: List<Pair<Int, I
     var tick by mutableLongStateOf(0L)
     val stamps = LongArray(6); val amps = FloatArray(6); var lastAny = 0L
 
-    /** On: chord buttons name the SHAPE, so with the whole guitar tuned down a half step, "Em" is still the
-     *  normal Em fingering (it just sounds a half step lower). Off: buttons name the sounding chord. */
-    var chordsFollowTuning by mutableStateOf(true)
-
-    /** The offset most strings share = the key the guitar is tuned to (D# tuning -> -1). Drop D etc. -> 0.
+    /** Chord buttons name the SHAPE: with the whole guitar tuned down a half step, "Em" is still the normal
+     *  Em fingering (it just sounds a half step lower).
+     *  The offset most strings share = the key the guitar is tuned to (D# tuning -> -1). Drop D etc. -> 0.
      *  When there's no clear majority (DADGAD, Open G) real note names are used. */
     private fun tuningShift(): Int {
         val counts = offsets.groupingBy { it }.eachCount()
@@ -103,7 +102,7 @@ class GuitarState(private val synth: GuitarSynth, initialSlots: List<Pair<Int, I
     val chord: IntArray? by derivedStateOf {
         if (rootPc < 0) null
         else {
-            val sh = if (chordsFollowTuning) tuningShift() else 0
+            val sh = tuningShift()
             ChordFinder.find(IntArray(6) { Math.floorMod(base[it] + offsets[it] - sh, 12) }, rootPc, ChordFinder.QUALITIES[quality].second)
         }
     }
@@ -223,6 +222,7 @@ fun GuitarApp(state: GuitarState) {
                     }
                   }
                 }
+                SoundToggle(state.soundOnTouch) { state.soundOnTouch = it }
                 Button(onClick = { showTuning = true }) { Text("Tune") }
             }
             Row(Modifier.weight(1f).padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -263,6 +263,37 @@ fun GuitarApp(state: GuitarState) {
                 state.sel = if (state.sel == i) -1 else if (state.sel > i) state.sel - 1 else state.sel
                 editing = -1
             }) { editing = -1 }
+    }
+}
+
+/** Speaker button: on = fretting a string makes it sound. */
+@Composable
+fun SoundToggle(on: Boolean, onChange: (Boolean) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val bg = if (on) cs.primary else cs.secondaryContainer
+    val fg = if (on) cs.onPrimary else cs.onSecondaryContainer
+    Box(
+        Modifier.size(width = 52.dp, height = 40.dp).clip(RoundedCornerShape(20.dp)).background(bg)
+            .clickable(role = Role.Switch, onClickLabel = "Sound when touching frets") { onChange(!on) },
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(Modifier.size(24.dp)) {
+            val u = size.width / 24f
+            val sp = Path().apply {                      // speaker body
+                moveTo(3 * u, 9 * u); lineTo(7 * u, 9 * u); lineTo(12 * u, 4.5f * u)
+                lineTo(12 * u, 19.5f * u); lineTo(7 * u, 15 * u); lineTo(3 * u, 15 * u); close()
+            }
+            drawPath(sp, fg)
+            if (on) {
+                for (r in floatArrayOf(4f, 7.5f)) {      // sound waves
+                    drawArc(fg, -50f, 100f, false, Offset((12 - r + 0.5f) * u, (12 - r) * u),
+                        Size(2 * r * u, 2 * r * u), style = Stroke(1.8f * u, cap = StrokeCap.Round))
+                }
+            } else {
+                drawLine(fg, Offset(15 * u, 9 * u), Offset(21 * u, 15 * u), 2 * u, StrokeCap.Round)   // muted ×
+                drawLine(fg, Offset(21 * u, 9 * u), Offset(15 * u, 15 * u), 2 * u, StrokeCap.Round)
+            }
+        }
     }
 }
 
@@ -478,18 +509,6 @@ fun TuningSheet(state: GuitarState, onDismiss: () -> Unit) {
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Switch(checked = state.autoFret, onCheckedChange = { state.autoFret = it })
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Chord shapes follow tuning")
-                    Text("On = with the whole guitar tuned down, \"Em\" is still the normal Em shape. Off = the button names the sound, so the app finds a shape that sounds like Em.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Switch(checked = state.chordsFollowTuning, onCheckedChange = { state.chordsFollowTuning = it })
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Sound when touching frets", Modifier.weight(1f))
-                Switch(checked = state.soundOnTouch, onCheckedChange = { state.soundOnTouch = it })
             }
             Text("Chords: tap a slot at the top to switch chords, long-press a slot to change or remove it, tap + to add one. Touch a string with a finger to override the chord on that string; drag one finger down across several strings to barre.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

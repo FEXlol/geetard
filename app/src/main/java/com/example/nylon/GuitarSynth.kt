@@ -1,5 +1,6 @@
 package com.example.nylon
 
+import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
@@ -25,7 +26,31 @@ import kotlin.random.Random
  */
 class GuitarSynth {
     private val sr = 44100
-    private class Cmd(val s: Int, val freq: Double, val vel: Float, var wait: Int)
+    private val bank = SampleBank()
+    /** how loud the (level-matched) recordings are relative to the synth path */
+    private val smpGain = 1.0f
+
+    private class Cmd(val s: Int, val freq: Double, val vel: Float, var wait: Int,
+                      val smp: ShortArray? = null, val step: Double = 1.0, val gain: Float = 0f)
+
+    /** plays one recorded sample with linear interpolation (handles tuning offsets / fine tune as a rate change) */
+    private class SmpPlayer {
+        var d: ShortArray? = null
+        var pos = 0.0; var step = 1.0; var gain = 0f
+        var fade = 0; var fadeLen = 1          // >0 while being faded out (string re-plucked)
+        fun start(data: ShortArray, st: Double, g: Float) { d = data; pos = 0.0; step = st; gain = g; fade = 0 }
+        fun copyFrom(o: SmpPlayer) { d = o.d; pos = o.pos; step = o.step; gain = o.gain }
+        fun next(): Float {
+            val a = d ?: return 0f
+            val i = pos.toInt()
+            if (i >= a.size - 1) { d = null; return 0f }
+            val fr = (pos - i).toFloat()
+            var y = (a[i] * (1f - fr) + a[i + 1] * fr) * (gain / 32768f)
+            pos += step
+            if (fade > 0) { y *= fade.toFloat() / fadeLen; if (--fade == 0) d = null }
+            return y
+        }
+    }
 
     private class Biquad(f0: Double, q: Double, sr: Int) {
         val b0: Float; val b2: Float; val a1: Float; val a2: Float
@@ -104,6 +129,14 @@ class GuitarSynth {
     }
 
     private class Voice {
+        val cur = SmpPlayer(); val old = SmpPlayer()
+        fun playSample(data: ShortArray, step: Double, gain: Float) {
+            // the previous note on this string is damped quickly (~4 ms) instead of cut, so no click
+            if (cur.d != null) { old.copyFrom(cur); old.fadeLen = 176; old.fade = 176 }
+            cur.start(data, step, gain)
+            active = false                                   // silence any synthesized ring on this string
+        }
+        fun nextSample(): Float = cur.next() + old.next()
         val l1 = Loop(); val l2 = Loop()
         var active = false
         var env = 0f; var age = 0
@@ -117,7 +150,7 @@ class GuitarSynth {
         }
 
         fun next(): Float {
-            var o = 0.65f * l1.next() + 0.35f * l2.next()
+            var o = 0.8f * l1.next() + 0.2f * l2.next()
             if (click > 0) { o += (Random.nextFloat() * 2f - 1f) * clickAmp * click / clickLen; click-- }
             env = env * 0.9995f + abs(o) * 0.0005f
             if (++age > 4000 && env < 2e-5f) active = false
@@ -130,8 +163,31 @@ class GuitarSynth {
     @Volatile private var running = false
     private var thread: Thread? = null
 
-    fun pluck(string: Int, freq: Double, vel: Float, delayMs: Float = 0f) {
-        queue.add(Cmd(string, freq, vel, (delayMs * sr / 1000f).toInt()))
+    /** Start decoding the bundled nylon recordings in the background (safe to call more than once). */
+    fun loadSamples(ctx: Context) = bank.load(ctx)
+
+    /**
+     * @param semis semitones above the standard-tuned open string (fret + tuning offset); picks the recording
+     * @param cents fine-tune, applied as a playback-rate change
+     * Uses a real recording when one is ready, otherwise the synthesized string at [freq].
+     */
+    fun pluck(string: Int, freq: Double, vel: Float, delayMs: Float = 0f, semis: Int = 0, cents: Float = 0f) {
+        val wait = (delayMs * sr / 1000f).toInt()
+        val layer = if (vel < 0.62f) 0 else 1
+        val k = semis.coerceIn(0, SampleBank.maxFret(string))
+        val data = bank.get(layer, string, k) ?: bank.get(1 - layer, string, k)
+        if (data == null) { queue.add(Cmd(string, freq, vel, wait)); return }
+        val usedLayer = if (bank.get(layer, string, k) != null) layer else 1 - layer
+        val g = if (usedLayer == 0) 0.6f + 0.6f * (vel / 0.62f).coerceIn(0f, 1f)
+                else 0.8f + 0.4f * ((vel - 0.62f) / 0.38f).coerceIn(0f, 1f)
+        val shift = (semis - k) + cents / 100.0               // semitones away from the recorded pitch
+        val step = 2.0.pow(shift / 12.0) * SampleBank.RATE / sr
+        queue.add(Cmd(string, freq, vel, wait, data, step, g * smpGain))
+    }
+
+    private fun trigger(c: Cmd) {
+        val v = voices[c.s]
+        if (c.smp != null) v.playSample(c.smp, c.step, c.gain) else v.pluck(sr, c.freq, c.vel)
     }
 
     @Synchronized fun start() {
@@ -163,21 +219,22 @@ class GuitarSynth {
             while (running) {
                 while (true) {
                     val c = queue.poll() ?: break
-                    if (c.wait <= 0) voices[c.s].pluck(sr, c.freq, c.vel) else pending.add(c)
+                    if (c.wait <= 0) trigger(c) else pending.add(c)
                 }
                 for (i in out.indices) {
                     if (pending.isNotEmpty()) {
                         for (k in pending.indices.reversed()) {
                             val c = pending[k]
-                            if (--c.wait <= 0) { voices[c.s].pluck(sr, c.freq, c.vel); pending.removeAt(k) }
+                            if (--c.wait <= 0) { trigger(c); pending.removeAt(k) }
                         }
                     }
                     var s = 0f
-                    for (v in voices) if (v.active) s += v.next()
+                    var smp = 0f
+                    for (v in voices) { if (v.active) s += v.next(); smp += v.nextSample() }
                     var m = s
                     for (j in modes.indices) m += gains[j] * modes[j].process(s)
                     lpState += 0.6f * (m - lpState)               // soft top roll-off (~6 kHz)
-                    out[i] = tanh(lpState * 0.6f)
+                    out[i] = tanh(lpState * 0.6f + smp)
                 }
                 track.write(out, 0, out.size, AudioTrack.WRITE_BLOCKING)
             }

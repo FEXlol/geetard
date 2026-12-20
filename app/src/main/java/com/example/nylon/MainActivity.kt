@@ -61,6 +61,7 @@ import kotlin.math.sin
 
 const val VISIBLE = 5f      // frets visible at once (bigger touch targets)
 const val TOTAL = 22        // frets on the neck
+const val MAX_BEND_ROWS = 1.0f   // furthest a bent string can be pulled, in string-spacings
 const val MAX_SLOTS = 24    // chord buttons at the top (6 are shown at once, the rest scroll)
 val NOTES = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 
@@ -134,6 +135,34 @@ class GuitarState(private val synth: GuitarSynth, initialSlots: List<Pair<Int, I
         }
     }
 
+    /** the barre that acts like a capo for the chord (the widest one; ties -> lowest fret) */
+    val activeBarre: IntArray? get() = barres.maxWithOrNull(compareBy<IntArray>({ it[2] - it[1] }, { -it[0] }))
+
+    /** how many frets your barre moves the chord up (0 = no barre / no chord / would run off the neck) */
+    val barreShift: Int by derivedStateOf {
+        val b = activeBarre; val c = chord
+        if (b == null || c == null) 0
+        else { var mx = 0; for (f in c) mx = max(mx, f); min(b[0], TOTAL - mx).coerceAtLeast(0) }
+    }
+
+    /** the chord shape as it is actually fretted: moved up the neck together with your barre */
+    val shownChord: IntArray? by derivedStateOf {
+        val c = chord; val sh = barreShift
+        if (c == null || sh == 0) c else IntArray(6) { if (c[it] < 0) -1 else c[it] + sh }
+    }
+
+    val shownChordBarre: IntArray? by derivedStateOf {
+        val cb = chordBarre; val sh = barreShift
+        if (cb == null || sh == 0) cb else intArrayOf(cb[0] + sh, cb[1], cb[2])
+    }
+
+    /** true when the chord (not your finger) decides this string: untouched, or only held down by the barre the chord moved with */
+    fun chordOwns(s: Int): Boolean {
+        val t = touched[s] ?: return true
+        val b = activeBarre ?: return false
+        return barreShift > 0 && t == b[0] && (5 - s) in b[1]..b[2]
+    }
+
     /** neck position that shows a chord shape */
     fun scrollFor(c: IntArray): Float? {
         var mx = 0; var mn = Int.MAX_VALUE
@@ -157,7 +186,10 @@ class GuitarState(private val synth: GuitarSynth, initialSlots: List<Pair<Int, I
         if (rootPc < 0) "Nylon" else NOTES[rootPc] + (if (quality == 0) "" else ChordFinder.QUALITIES[quality].first)
 
     /** your fingers win; otherwise the chord shape (if auto-fret); otherwise open. -1 = muted */
-    fun effective(s: Int): Int = touched[s] ?: (if (autoFret) chord?.get(s) else null) ?: 0
+    fun effective(s: Int): Int {
+        val c = if (autoFret && chordOwns(s)) shownChord else null
+        return c?.get(s) ?: touched[s] ?: 0
+    }
 
     fun midi(s: Int, fret: Int) = base[s] + offsets[s] + fret
     fun name(s: Int, fret: Int = 0) = NOTES[Math.floorMod(midi(s, fret), 12)]
@@ -300,10 +332,10 @@ fun GuitarApp(state: GuitarState) {
                 Column(Modifier.weight(3f).fillMaxHeight()) {
                     Row(Modifier.weight(1f).clip(RoundedCornerShape(28.dp))) {
                         Column(Modifier.width(44.dp).fillMaxHeight().background(cs.surfaceContainerHighest)) {
-                            val ch = state.chord
+                            val ch = state.shownChord
                             for (r in 0..5) {
                                 val s = 5 - r
-                                val muted = state.autoFret && ch != null && ch[s] < 0 && state.touched[s] == null
+                                val muted = state.autoFret && ch != null && ch[s] < 0 && state.chordOwns(s)
                                 Box(Modifier.weight(1f).fillMaxWidth().clickable { state.playAt(s, 0, 0.8f) },
                                     contentAlignment = Alignment.Center) {
                                     Text(if (muted) "×" else state.name(s), style = MaterialTheme.typography.labelLarge,
@@ -467,7 +499,7 @@ fun Fretboard(state: GuitarState, modifier: Modifier) {
                                     }
                                 }
                             } else if (t.mode == 2) {
-                                val shown = dy.coerceIn(-rowH * 1.6f, rowH * 1.6f)
+                                val shown = dy.coerceIn(-rowH * MAX_BEND_ROWS, rowH * MAX_BEND_ROWS)
                                 // pulling a string sideways sharpens it, either way: one string-width = a whole tone
                                 state.setBend(5 - t.row0, shown, (abs(shown) / rowH * 2f).coerceAtMost(3f))
                             }
@@ -507,13 +539,29 @@ fun Fretboard(state: GuitarState, modifier: Modifier) {
             if (k == 0) drawRect(Color(0xFFF2EBD3), Offset(x - 8.dp.toPx(), 0f), Size(8.dp.toPx(), size.height))
             else if (k <= TOTAL) drawLine(Color(0xFFB8BCC2), Offset(x, 0f), Offset(x, size.height), 3.dp.toPx())
         }
+        // a bent string pushes the strings next to it (in the direction of the bend) along with it
+        val disp = FloatArray(6); val kinkFret = IntArray(6); val bent = BooleanArray(6)
+        for ((bs, bdy) in state.bendDy) { val r = 5 - bs; disp[r] = bdy; bent[r] = true; kinkFret[r] = state.touched[bs] ?: 0 }
+        val minGap = rowH * 0.3f                       // closest two strings can get to each other
+        for ((bs, bdy) in state.bendDy) {
+            val r = 5 - bs; val sign = if (bdy > 0) 1 else -1
+            var push = abs(bdy); var k = 1
+            while (true) {
+                val nr = r + sign * k
+                if (nr !in 0..5) break
+                push -= rowH - minGap
+                if (push <= 0f) break
+                if (!bent[nr] && push > abs(disp[nr])) { disp[nr] = sign * push; kinkFret[nr] = state.touched[bs] ?: 0 }
+                k++
+            }
+        }
         for (r in 0..5) {
             val s = 5 - r; val y = (r + 0.5f) * rowH
             val col = if (s < 3) wound else clear
-            val dy = state.bendDy[s]
-            val f = state.touched[s]
-            if (dy == null || f == null) drawLine(col, Offset(0f, y), Offset(size.width, y), thick[s].dp.toPx())
-            else {   // a string being bent: it kinks around your finger
+            val dy = disp[r]
+            val f = kinkFret[r]
+            if (dy == 0f || f < 1) drawLine(col, Offset(0f, y), Offset(size.width, y), thick[s].dp.toPx())
+            else {   // a string being bent (or pushed by one): it kinks around the finger
                 val p = Path().apply {
                     moveTo(0f, y); lineTo((f - 1 - scroll) * fw, y)
                     lineTo((f - 0.5f - scroll) * fw, y + dy); lineTo(size.width, y)
@@ -529,14 +577,14 @@ fun Fretboard(state: GuitarState, modifier: Modifier) {
             drawRoundRect(color, Offset(cx - rr, top), Size(2 * rr, bottom - top), CornerRadius(rr))
         }
         // chord shape: solid when auto-fret is on, hollow guide rings when off
-        val ch = state.chord
-        val cb = state.chordBarre
+        val ch = state.shownChord
+        val cb = state.shownChordBarre
         val drawChordBarre = ch != null && cb != null && state.autoFret &&
-            (cb[1]..cb[2]).all { state.touched[5 - it] == null }
+            (cb[1]..cb[2]).all { state.chordOwns(5 - it) }
         if (drawChordBarre && cb != null) capsule(cb[0], cb[1], cb[2], cs.tertiary)
         if (ch != null) for (s in 0..5) {
             val f = ch[s]
-            if (f < 1 || state.touched[s] != null) continue
+            if (f < 1 || !state.chordOwns(s)) continue
             val cx = (f - 0.5f - scroll) * fw; val cy = (5 - s + 0.5f) * rowH
             if (drawChordBarre && cb != null && f == cb[0] && (5 - s) in cb[1]..cb[2]) {
                 if (cx > -rr * 2 && cx < size.width + rr * 2) noteText(tm, state.name(s, f), cx, cy, cs.onTertiary)   // inside the barre
@@ -548,7 +596,7 @@ fun Fretboard(state: GuitarState, modifier: Modifier) {
             val cx = (f - 0.5f - scroll) * fw
             val cy = (5 - s + 0.5f) * rowH + (state.bendDy[s] ?: 0f)
             if (state.barres.any { it[0] == f && (5 - s) in it[1]..it[2] }) {
-                if (cx > -rr * 2 && cx < size.width + rr * 2) noteText(tm, state.name(s, f), cx, cy, cs.onPrimary)
+                if (cx > -rr * 2 && cx < size.width + rr * 2 && state.effective(s) == f) noteText(tm, state.name(s, f), cx, cy, cs.onPrimary)
             } else finger(tm, state.name(s, f), cx, cy, rr, cs.primary, cs.onPrimary, false)
         }
     }

@@ -27,7 +27,10 @@ import kotlin.random.Random
  *  - output goes through guitar-body resonances
  */
 class GuitarSynth {
-    private val sr = 44100
+    // Output at the phone's own sample rate and in chunks of its own native size. Anything else (e.g. 44.1 kHz on a
+    // 48 kHz phone) is resampled by Android, which takes it off the low-latency path and adds tens of milliseconds.
+    private var sr = 48000
+    private var burst = 192
     private val bank = SampleBank()
     /** how loud the (level-matched) recordings are relative to the synth path */
     private val smpGain = 0.75f
@@ -215,7 +218,14 @@ class GuitarSynth {
     private var thread: Thread? = null
 
     /** Start decoding the bundled nylon recordings in the background (safe to call more than once). */
-    fun loadSamples(ctx: Context) = bank.load(ctx)
+    fun loadSamples(ctx: Context) {
+        try {
+            val am = ctx.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+            am.getProperty(android.media.AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull()?.let { if (it in 22050..96000) sr = it }
+            am.getProperty(android.media.AudioManager.PROPERTY_OUTPUT_FRAMES_PER_BUFFER)?.toIntOrNull()?.let { burst = it.coerceIn(64, 1024) }
+        } catch (_: Throwable) {}
+        bank.load(ctx)
+    }
 
     /** Bend a ringing string by [semis] semitones (0 = back to normal). Only affects recorded samples. */
     fun bend(string: Int, semis: Float) { voices[string].bend(semis) }
@@ -334,7 +344,7 @@ class GuitarSynth {
                 .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
                 .build()
             val capacity = track.bufferCapacityInFrames
-            track.bufferSizeInFrames = min(capacity, max(minBuf / 4, 768))
+            track.bufferSizeInFrames = min(capacity, max(minBuf / 4, 2 * burst))   // as small as the phone allows; grows by itself if it ever runs dry
             var lastUnderruns = 0
             track.play()
             // classical-guitar body modes: air resonance, top plate, and a few higher plate modes
@@ -345,7 +355,7 @@ class GuitarSynth {
             val gains = floatArrayOf(0.3f, 0.35f, 0.3f, 0.25f, 0.2f, 0.15f, 0.1f)
             var lpState = 0f
             val pending = ArrayList<Cmd>()
-            val out = FloatArray(256)
+            val out = FloatArray(burst)                              // one native chunk at a time: a new note waits at most this long
             var lim = 1f                                           // output limiter gain
             while (running) {
                 while (true) {
@@ -382,7 +392,7 @@ class GuitarSynth {
                 val under = track.underrunCount                    // ran dry? give it a little more buffer (only as much as needed)
                 if (under > lastUnderruns) {
                     lastUnderruns = under
-                    track.bufferSizeInFrames = min(capacity, track.bufferSizeInFrames + 128)
+                    track.bufferSizeInFrames = min(capacity, track.bufferSizeInFrames + burst)
                 }
             }
             track.stop(); track.release()

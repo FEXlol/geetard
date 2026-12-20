@@ -330,8 +330,8 @@ fun GuitarApp(state: GuitarState) {
         val list = (if (sel != null) listOf(sel) else emptyList()) + state.slots.toList()   // the chord you are on first
         withContext(Dispatchers.Default) { state.prewarm(open, list) }   // (the audio thread has far higher priority, so this can't make it crackle)
     }
-    // when the tuning changes the shape changes: keep the neck where the new shape lives
-    LaunchedEffect(state.chord?.toList(), state.capo) {
+    // when the tuning changes the shape changes: keep the neck where the new shape lives (moving the capo never moves the neck)
+    LaunchedEffect(state.chord?.toList()) {
         val c = state.chord ?: return@LaunchedEffect
         state.scrollFor(c, state.capo)?.let { state.scroll = it }
     }

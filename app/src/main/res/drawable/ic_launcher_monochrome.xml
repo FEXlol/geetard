@@ -10,8 +10,8 @@
         android:translateY="54">
         <group android:rotation="45">
             <group
-                android:scaleX="0.77"
-                android:scaleY="0.77">
+                android:scaleX="0.68"
+                android:scaleY="0.68">
                 <group
                     android:translateX="-54"
                     android:translateY="-49">

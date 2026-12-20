@@ -61,7 +61,7 @@ import kotlin.math.sin
 
 const val VISIBLE = 5f      // frets visible at once (bigger touch targets)
 const val TOTAL = 22        // frets on the neck
-const val MAX_BEND_ROWS = 1.0f   // furthest a bent string can be pulled, in string-spacings
+const val MAX_BEND_ROWS = 0.8f   // furthest a bent string can be pulled, in string-spacings (stays clear of the next string)
 const val MAX_SLOTS = 24    // chord buttons at the top (6 are shown at once, the rest scroll)
 val NOTES = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 
@@ -539,32 +539,16 @@ fun Fretboard(state: GuitarState, modifier: Modifier) {
             if (k == 0) drawRect(Color(0xFFF2EBD3), Offset(x - 8.dp.toPx(), 0f), Size(8.dp.toPx(), size.height))
             else if (k <= TOTAL) drawLine(Color(0xFFB8BCC2), Offset(x, 0f), Offset(x, size.height), 3.dp.toPx())
         }
-        // a bent string pushes the strings next to it (in the direction of the bend) along with it
-        val disp = FloatArray(6); val kinkFret = IntArray(6); val bent = BooleanArray(6)
-        for ((bs, bdy) in state.bendDy) { val r = 5 - bs; disp[r] = bdy; bent[r] = true; kinkFret[r] = state.touched[bs] ?: 0 }
-        val minGap = rowH * 0.3f                       // closest two strings can get to each other
-        for ((bs, bdy) in state.bendDy) {
-            val r = 5 - bs; val sign = if (bdy > 0) 1 else -1
-            var push = abs(bdy); var k = 1
-            while (true) {
-                val nr = r + sign * k
-                if (nr !in 0..5) break
-                push -= rowH - minGap
-                if (push <= 0f) break
-                if (!bent[nr] && push > abs(disp[nr])) { disp[nr] = sign * push; kinkFret[nr] = state.touched[bs] ?: 0 }
-                k++
-            }
-        }
         for (r in 0..5) {
             val s = 5 - r; val y = (r + 0.5f) * rowH
             val col = if (s < 3) wound else clear
-            val dy = disp[r]
-            val f = kinkFret[r]
-            if (dy == 0f || f < 1) drawLine(col, Offset(0f, y), Offset(size.width, y), thick[s].dp.toPx())
-            else {   // a string being bent (or pushed by one): it kinks around the finger
+            val dy = state.bendDy[s]
+            val f = state.touched[s]
+            if (dy == null || f == null) drawLine(col, Offset(0f, y), Offset(size.width, y), thick[s].dp.toPx())
+            else {   // a string being bent: the nut side stays put, everything from your finger up (higher frets) moves with it
                 val p = Path().apply {
                     moveTo(0f, y); lineTo((f - 1 - scroll) * fw, y)
-                    lineTo((f - 0.5f - scroll) * fw, y + dy); lineTo(size.width, y)
+                    lineTo((f - 0.5f - scroll) * fw, y + dy); lineTo(size.width, y + dy)
                 }
                 drawPath(p, col, style = Stroke(thick[s].dp.toPx(), join = androidx.compose.ui.graphics.StrokeJoin.Round))
             }

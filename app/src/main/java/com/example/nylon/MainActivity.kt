@@ -56,6 +56,7 @@ import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.hypot
+import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -65,6 +66,17 @@ const val VISIBLE = 5f      // frets visible at once (bigger touch targets)
 const val TOTAL = 22        // frets on the neck
 const val MAX_BEND_ROWS = 0.8f   // furthest a bent string can be pulled, in string-spacings (stays clear of the next string)
 const val MAX_CAPO = TOTAL
+
+/** Real fret spacing: each fret is 2^(-1/12) of the remaining string length closer than the last (an exponential
+ *  series, so the gaps shrink steadily up the neck). Distance of fret [f] from the nut, as a fraction of the scale length. */
+fun fretPos(f: Float): Float = 1f - 2f.pow(-f / 12f)
+/** the opposite: which (fractional) fret sits at distance [d] from the nut */
+fun fretAt(d: Float): Float = -12f * ln(1f - d.coerceAtMost(0.99f)) / ln(2f)
+/** the length of neck on screen is always the same: as long as the first 5 frets. Near the nut that is 5 big frets,
+ *  higher up the same length holds more, smaller ones (like a real guitar). */
+val WINDOW = fretPos(VISIBLE)
+/** how far the neck can scroll (in fret units) so the last fret ends at the right edge */
+val MAX_SCROLL = fretAt(fretPos(TOTAL.toFloat()) - WINDOW)
 const val MAX_SLOTS = 24    // chord buttons at the top (6 are shown at once, the rest scroll)
 val NOTES = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 
@@ -180,7 +192,7 @@ class GuitarState(private val synth: GuitarSynth, initialSlots: List<Pair<Int, I
         for (f in c) { if (f < 0) continue; val g = f + shift; if (g > 0) { mx = max(mx, g); mn = min(mn, g) } }
         if (mx == 0) return null
         val target = if (mx <= VISIBLE.toInt()) 0f else (mn - 1).toFloat()
-        return target.coerceIn(0f, TOTAL - VISIBLE)
+        return target.coerceIn(0f, MAX_SCROLL)
     }
 
     /** pick a chord slot (-1 = none); the neck jumps straight to its shape */
@@ -545,7 +557,11 @@ fun Fretboard(state: GuitarState, modifier: Modifier) {
             while (true) {
                 val ev = awaitPointerEvent()
                 val w = size.width.toFloat(); val h = size.height.toFloat()
-                val fw = w / VISIBLE; val rowH = h / 6f
+                val rowH = h / 6f
+                val d0 = fretPos(scrollNow)
+                fun fretAtX(x: Float) = fretAt(d0 + x / w * WINDOW)             // which (fractional) fret is under x
+                fun xOfFret(k: Float) = (fretPos(k) - d0) / WINDOW * w            // x of the fret wire k (0 = nut)
+                fun cellAt(x: Float) = (floor(fretAtX(x)).toInt() + 1).coerceIn(1, TOTAL)
                 val slop = 8.dp.toPx()                            // barre drag threshold
                 val bendSlop = 100.dp.toPx()                      // a bend needs a very big, deliberate drag
                 fun rowAt(y: Float) = (y / h * 6).toInt().coerceIn(0, 5)
@@ -554,15 +570,15 @@ fun Fretboard(state: GuitarState, modifier: Modifier) {
                         val t = touches[c.id]
                         if (c.id in capoPtrs) {
                             // dragging the capo: it follows your finger fret by fret; drag it off the nut to take it off
-                            val raw = c.position.x / fw + scrollNow + 0.5f
-                            state.capo = if (raw < 0.6f) 0 else Math.round(raw).coerceIn(1, MAX_CAPO)
+                            state.capo = if (fretAtX(c.position.x) < 0.15f) 0 else cellAt(c.position.x).coerceIn(1, MAX_CAPO)
                         } else if (t == null && state.capo > 0 &&
-                            abs(c.position.x - (state.capo - 0.5f - scrollNow) * fw) <= min(rowH * 0.4f, fw * 0.32f) * 1.4f) {
+                            abs(c.position.x - (xOfFret(state.capo - 1f) + xOfFret(state.capo.toFloat())) / 2f) <=
+                            min(rowH * 0.4f, (xOfFret(state.capo.toFloat()) - xOfFret(state.capo - 1f)) * 0.32f) * 1.4f) {
                             capoPtrs.add(c.id)                    // touched the capo bar: grab it
                         } else if (t == null) {
                             // the note under the finger is fixed from now until it lifts
                             val row = rowAt(c.position.y)
-                            val fret = ((c.position.x / fw + scrollNow).toInt() + 1).coerceIn(1, TOTAL)
+                            val fret = cellAt(c.position.x)
                             touches[c.id] = Touch(row, fret, c.position.x, c.position.y)
                             if (state.soundOnTouch) state.playAt(5 - row, fret, 0.7f)
                         } else {
@@ -570,7 +586,7 @@ fun Fretboard(state: GuitarState, modifier: Modifier) {
                             val dx = c.position.x - t.downX
                             val slide = state.soundOnTouch                       // sound on press: sliding along the neck plays each fret you cross
                             if (slide && t.mode != 2) {
-                                val nf = ((c.position.x / fw + scrollNow).toInt() + 1).coerceIn(1, TOTAL)
+                                val nf = cellAt(c.position.x)
                                 if (nf != t.fret) {
                                     t.fret = nf
                                     for (r in min(t.row0, t.row1)..max(t.row0, t.row1)) state.slideTo(5 - r, nf)
@@ -619,19 +635,23 @@ fun Fretboard(state: GuitarState, modifier: Modifier) {
         }
     }) {
         val scroll = state.scroll
-        val fw = size.width / VISIBLE
         val rowH = size.height / 6
+        val d0 = fretPos(scroll)
+        fun fx(k: Float) = (fretPos(k) - d0) / WINDOW * size.width           // x of fret wire k (0 = nut)
+        fun cxOf(f: Int) = (fx(f - 1f) + fx(f.toFloat())) / 2f               // middle of fret f
+        fun rrOf(f: Int) = min(rowH * 0.4f, (fx(f.toFloat()) - fx(f - 1f)) * 0.32f)   // finger size follows the fret size
         drawRect(Color(0xFF2E1D14))
         for (k in intArrayOf(3, 5, 7, 9, 12, 15, 17, 19, 21)) {
-            val cx = (k - 0.5f - scroll) * fw
-            if (cx < -fw || cx > size.width + fw) continue
-            val r = rowH * 0.16f
+            val cx = cxOf(k)
+            if (cx < -60f || cx > size.width + 60f) continue
+            val r = min(rowH * 0.16f, (fx(k.toFloat()) - fx(k - 1f)) * 0.14f)
             if (k == 12) {
                 drawCircle(Color(0x55FFFFFF), r, Offset(cx, rowH * 2)); drawCircle(Color(0x55FFFFFF), r, Offset(cx, rowH * 4))
             } else drawCircle(Color(0x55FFFFFF), r, Offset(cx, rowH * 3))
         }
-        for (k in floor(scroll).toInt()..ceil(scroll + VISIBLE).toInt()) {
-            val x = (k - scroll) * fw
+        val lastK = ceil(fretAt(min(d0 + WINDOW, 0.99f))).toInt()
+        for (k in floor(scroll).toInt()..lastK) {
+            val x = fx(k.toFloat())
             if (k == 0) drawRect(Color(0xFFF2EBD3), Offset(x - 8.dp.toPx(), 0f), Size(8.dp.toPx(), size.height))
             else if (k <= TOTAL) drawLine(Color(0xFFB8BCC2), Offset(x, 0f), Offset(x, size.height), 3.dp.toPx())
         }
@@ -644,14 +664,13 @@ fun Fretboard(state: GuitarState, modifier: Modifier) {
             else {   // a bent string is a V: the stretch from the nut slopes straight into your finger, then back out to the bridge
                 val p = Path().apply {
                     moveTo(0f, y)
-                    lineTo((f - 0.5f - scroll) * fw, y + dy); lineTo(size.width, y)
+                    lineTo(cxOf(f), y + dy); lineTo(size.width, y)
                 }
                 drawPath(p, col, style = Stroke(thick[s].dp.toPx(), join = androidx.compose.ui.graphics.StrokeJoin.Round))
             }
         }
-        val rr = min(rowH * 0.4f, fw * 0.32f)
         fun capsule(f: Int, topRow: Int, botRow: Int, color: Color) {
-            val cx = (f - 0.5f - scroll) * fw
+            val rr = rrOf(f); val cx = cxOf(f)
             if (cx < -rr * 2 || cx > size.width + rr * 2) return
             val top = (topRow + 0.5f) * rowH - rr; val bottom = (botRow + 0.5f) * rowH + rr
             drawRoundRect(color, Offset(cx - rr, top), Size(2 * rr, bottom - top), CornerRadius(rr))
@@ -659,8 +678,8 @@ fun Fretboard(state: GuitarState, modifier: Modifier) {
         // capo: a bar across all six strings; the "open" notes sound (and are labelled) at the capo
         if (state.capo > 0) {
             capsule(state.capo, 0, 5, cs.secondary)
-            val ccx = (state.capo - 0.5f - scroll) * fw
-            if (ccx > -rr * 2 && ccx < size.width + rr * 2)
+            val ccx = cxOf(state.capo); val crr = rrOf(state.capo)
+            if (ccx > -crr * 2 && ccx < size.width + crr * 2)
                 for (st in 0..5) if (state.touched[st] == null && state.effective(st) == state.capo)
                     noteText(tm, state.name(st, state.capo), ccx, (5 - st + 0.5f) * rowH, cs.onSecondary)
         }
@@ -674,7 +693,7 @@ fun Fretboard(state: GuitarState, modifier: Modifier) {
             val f = ch[s]
             if (f < 1 || !state.chordOwns(s)) continue
             if (state.capo > 0 && f == state.capo) continue                 // open strings sit under the capo, labelled there
-            val cx = (f - 0.5f - scroll) * fw; val cy = (5 - s + 0.5f) * rowH
+            val cx = cxOf(f); val rr = rrOf(f); val cy = (5 - s + 0.5f) * rowH
             if (drawChordBarre && cb != null && f == cb[0] && (5 - s) in cb[1]..cb[2]) {
                 if (cx > -rr * 2 && cx < size.width + rr * 2) noteText(tm, state.name(s, f), cx, cy, cs.onTertiary)   // inside the barre
             } else finger(tm, state.name(s, f), cx, cy, rr, cs.tertiary, cs.onTertiary, ring = !state.autoFret)
@@ -682,7 +701,7 @@ fun Fretboard(state: GuitarState, modifier: Modifier) {
         // your own fingers: a barre is one long finger that stretches over the strings it covers
         for (b in state.barres) capsule(b[0], b[1], b[2], cs.primary)
         for ((s, f) in state.touched) {
-            val cx = (f - 0.5f - scroll) * fw
+            val cx = cxOf(f); val rr = rrOf(f)
             val cy = (5 - s + 0.5f) * rowH + (state.bendDy[s] ?: 0f)
             if (state.barres.any { it[0] == f && (5 - s) in it[1]..it[2] }) {
                 if (cx > -rr * 2 && cx < size.width + rr * 2 && state.effective(s) == f) noteText(tm, state.name(s, f), cx, cy, cs.onPrimary)
@@ -696,11 +715,11 @@ fun FretRail(scroll: Float, onScroll: (Float) -> Unit, capo: Int, modifier: Modi
     val cs = MaterialTheme.colorScheme
     val tm = rememberTextMeasurer()
     val cur by rememberUpdatedState(scroll)
-    val maxS = TOTAL - VISIBLE
+    val maxS = MAX_SCROLL
     Canvas(
         modifier
             .pointerInput(Unit) {
-                detectTapGestures { o -> onScroll((o.x / size.width * TOTAL - VISIBLE / 2).coerceIn(0f, maxS)) }
+                detectTapGestures { o -> onScroll(fretAt(fretPos(o.x / size.width * TOTAL) - WINDOW / 2f).coerceIn(0f, maxS)) }
             }
             .pointerInput(Unit) {
                 detectHorizontalDragGestures { _, dx -> onScroll((cur + dx / size.width * TOTAL).coerceIn(0f, maxS)) }
@@ -708,8 +727,8 @@ fun FretRail(scroll: Float, onScroll: (Float) -> Unit, capo: Int, modifier: Modi
     ) {
         val h = size.height
         drawRoundRect(cs.surfaceContainerHighest, Offset.Zero, size, CornerRadius(h / 2))
-        val tw = size.width * VISIBLE / TOTAL
         val tx = scroll / TOTAL * size.width
+        val tw = fretAt(fretPos(scroll) + WINDOW) / TOTAL * size.width - tx      // the rail is an even map; the box covers the length of neck on screen
         drawRoundRect(cs.primary.copy(alpha = 0.3f), Offset(tx, 0f), Size(tw, h), CornerRadius(h / 2))
         drawRoundRect(cs.primary, Offset(tx, 0f), Size(tw, h), CornerRadius(h / 2), Stroke(2.dp.toPx()))
         for (k in 1..TOTAL) {

@@ -37,7 +37,8 @@ class GuitarSynth {
     private val LAYER_TRIM = floatArrayOf(1.1f, 0.9f, 0.55f)     // evens out loudness between the recorded layers
 
     /** kind: 0 = normal pluck, 1 = muted hit (dead note / palm mute), 2 = slap hit on one string,
-     *  3 = damp (stop the string ringing), 4 = body thump of a slap, 5 = slide the ringing note (vel = semitones) */
+     *  3 = damp (stop the string ringing), 4 = body thump of a slap, 5 = slide the ringing note (vel = semitones),
+     *  6 = the "clack" of the hand hitting the strings */
     private class Cmd(val s: Int, val freq: Double, val vel: Float, var wait: Int,
                       val smp: ShortArray? = null, val step: Double = 1.0, val gain: Float = 0f, val kind: Int = 0)
 
@@ -280,6 +281,9 @@ class GuitarSynth {
         queue.add(Cmd(string, freq, vel, wait, data, step, (0.9f + 0.4f * vel) * LAYER_TRIM[layer] * smpGain, 2))
     }
 
+    /** the sharp "clack" of a flat hand hitting the strings (three quick bursts, like a clap), adds to a slap */
+    fun clap(vel: Float) { queue.add(Cmd(0, 0.0, vel, 0, kind = 6)) }
+
     /** the low "thump" of the hand hitting the body, adds to a slap */
     fun thump(vel: Float) { queue.add(Cmd(0, 0.0, vel, 0, kind = 4)) }
 
@@ -294,6 +298,8 @@ class GuitarSynth {
 
     // body thump of a slap (audio thread only)
     private var thumpAmp = 0f; private var thumpPhase = 0.0
+    // the clack of a slap: band-passed noise in a few quick bursts (audio thread only)
+    private var clapAge = -1; private var clapAmp = 0f; private var clapA = 0f; private var clapB = 0f
 
     /** one-pole low-pass coefficient with the cutoff set relative to the note: [mult] x pitch, kept within lo..hi Hz */
     private fun lowpassFor(f: Double, mult: Double, lo: Double, hi: Double): Float =
@@ -304,7 +310,8 @@ class GuitarSynth {
         when (c.kind) {
             3 -> v.damp()
             5 -> if (v.cur.d != null) v.slide(c.vel)
-            4 -> { thumpAmp = 0.7f * c.vel; thumpPhase = 0.0 }
+            6 -> { clapAge = 0; clapAmp = 0.8f * c.vel }
+            4 -> { thumpAmp = 0.5f * c.vel; thumpPhase = 0.0 }
             2 -> {
                 // slap: the real note hit hard by a flat hand: very short, dull, plus the "smack" of the hand itself
                 if (c.smp != null) {
@@ -312,7 +319,7 @@ class GuitarSynth {
                     v.cur.dec = exp(-1.0 / (0.032 * sr)).toFloat()
                     v.cur.lpCoef = lowpassFor(c.freq, 9.0, 1500.0, 7000.0)
                 } else v.damp()
-                v.scratch(0.30f * c.vel, 0.75f, (0.025 * sr).toInt())
+                v.scratch(0.10f * c.vel, 0.75f, (0.02 * sr).toInt())
             }
             1 -> {
                 // muted string: the real note, damped the way a hand does it: attack left alone, then the highs die
@@ -382,6 +389,17 @@ class GuitarSynth {
                         smp += sin(thumpPhase).toFloat() * thumpAmp
                         thumpPhase += 2 * PI * (80.0 + 70.0 * thumpAmp) / sr
                         thumpAmp *= 0.9990f
+                    }
+                    if (clapAge >= 0) {
+                        val t = clapAge.toFloat() / sr
+                        var e = 0f
+                        for (k in 0..2) { val dt = t - k * 0.006f; if (dt >= 0f) e += (1f - 0.2f * k) * exp(-dt / 0.0045f) }
+                        val n = Random.nextFloat() * 2f - 1f
+                        clapA += 0.06f * (n - clapA)                // low-pass the noise a little...
+                        val hp = n - clapA                          // ...and subtract it: a high-pass at roughly 450 Hz
+                        clapB += 0.5f * (hp - clapB)                // roll off above ~4-5 kHz
+                        smp += clapB * e * clapAmp
+                        if (++clapAge > (0.1f * sr).toInt()) clapAge = -1
                     }
                     var m = s
                     for (j in modes.indices) m += gains[j] * modes[j].process(s)

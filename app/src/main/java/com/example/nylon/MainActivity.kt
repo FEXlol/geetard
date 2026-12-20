@@ -262,6 +262,7 @@ class GuitarState(private val synth: GuitarSynth, initialSlots: List<Pair<Int, I
             j++
         }
         synth.thump(vel)
+        synth.clap(vel)
     }
     fun audioStatus(): String = synth.status()
     fun setMute(on: Boolean) { muteOn = on; if (on) synth.damp() }

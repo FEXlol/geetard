@@ -28,7 +28,9 @@ object ChordFinder {
         for (o in open) key = key * 12 + o
         val hit = cache[key]
         if (hit != null) return if (hit === NONE) null else hit
-        val r = find(open, root, QUALITIES[quality].second)
+        // standard tuning: the textbook shape; anything else: search for one
+        val r = (if (open.contentEquals(StandardShapes.OPEN)) StandardShapes.get(root, quality) else null)
+            ?: find(open, root, QUALITIES[quality].second)
         cache[key] = r ?: NONE
         return r
     }

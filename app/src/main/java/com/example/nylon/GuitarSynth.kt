@@ -11,6 +11,7 @@ import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -48,13 +49,23 @@ class GuitarSynth {
         var lpTarget = 1f; var lpSlew = 0f                 // the dulling closes gradually: highs die first, like a hand damping a string
         var env = 1f; var dec = 1f                          // < 1 = the note dies away exponentially (choked by the hand)
         fun start(data: ShortArray, st: Double, g: Float) { d = data; pos = 0.0; step = st; gain = g; fade = 0; rate = 1f; target = 1f; lpCoef = 1f; lpState = 0f; lp2 = 0f; env = 1f; dec = 1f; lpTarget = 1f; lpSlew = 0f }
-        fun copyFrom(o: SmpPlayer) { d = o.d; pos = o.pos; step = o.step * o.rate; gain = o.gain; rate = 1f; target = 1f }
+        /** becomes a copy of [o] (the note being cut off), keeping its level, damping and dulling so nothing jumps */
+        fun copyFrom(o: SmpPlayer) {
+            d = o.d; pos = o.pos; step = o.step * o.rate
+            gain = o.gain * (if (o.fade > 0) o.fade.toFloat() / o.fadeLen else 1f)
+            rate = 1f; target = 1f
+            env = o.env; dec = o.dec
+            lpCoef = o.lpCoef; lpState = o.lpState; lp2 = o.lp2; lpTarget = o.lpTarget; lpSlew = o.lpSlew
+        }
         fun next(): Float {
             val a = d ?: return 0f
             val i = pos.toInt()
             if (i >= a.size - 1) { d = null; return 0f }
             val fr = (pos - i).toFloat()
             var y = (a[i] * (1f - fr) + a[i + 1] * fr) * (gain / 32768f)
+            if (i < 24) y *= i / 24f                              // tiny fade-in: a recording never starts with a click
+            val left = a.size - 1 - i
+            if (left < 512) y *= left / 512f                      // ...and never ends with one
             if (rate != target) rate += (target - rate) * 0.0015f
             pos += step * rate
             if (fade > 0) { y *= fade.toFloat() / fadeLen; if (--fade == 0) d = null }
@@ -144,8 +155,8 @@ class GuitarSynth {
     private class Voice {
         val cur = SmpPlayer(); val old = SmpPlayer()
         fun playSample(data: ShortArray, step: Double, gain: Float) {
-            // the previous note on this string is damped quickly (~4 ms) instead of cut, so no click
-            if (cur.d != null) { old.copyFrom(cur); old.fadeLen = 176; old.fade = 176 }
+            // the previous note on this string is damped quickly (~10 ms) instead of cut, so no click
+            if (cur.d != null) { old.copyFrom(cur); old.fadeLen = 441; old.fade = 441 }
             cur.start(data, step, gain)
             active = false                                   // silence any synthesized ring on this string
         }
@@ -157,7 +168,7 @@ class GuitarSynth {
         }
         /** stop whatever is ringing on this string (quick fade, no click) */
         fun damp() {
-            if (cur.d != null && cur.fade == 0) { cur.fadeLen = 2200; cur.fade = 2200 }
+            if (cur.d != null && cur.fade == 0) { cur.fadeLen = 1500; cur.fade = 1500 }
             active = false
         }
         fun nextSample(): Float {
@@ -251,6 +262,9 @@ class GuitarSynth {
     /** the low "thump" of the hand hitting the body, adds to a slap */
     fun thump(vel: Float) { queue.add(Cmd(0, 0.0, vel, 0, kind = 4)) }
 
+    /** stop one string ringing (its note is changing) */
+    fun dampString(string: Int) { queue.add(Cmd(string, 0.0, 0f, 0, kind = 3)) }
+
     /** stop every string ringing (hand resting on the strings) */
     fun damp() { for (i in 0..5) queue.add(Cmd(i, 0.0, 0f, 0, kind = 3)) }
 
@@ -306,9 +320,12 @@ class GuitarSynth {
                     .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
                     .setSampleRate(sr)
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-                .setBufferSizeInBytes(max(minBuf, 512 * 4))
+                .setBufferSizeInBytes(max(minBuf, 8192 * 4))      // big capacity; the part actually used starts small and grows if the phone ever runs dry
                 .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
                 .build()
+            val capacity = track.bufferCapacityInFrames
+            track.bufferSizeInFrames = min(capacity, max(minBuf / 4, 768))
+            var lastUnderruns = 0
             track.play()
             // classical-guitar body modes: air resonance, top plate, and a few higher plate modes
             val modes = arrayOf(
@@ -319,17 +336,18 @@ class GuitarSynth {
             var lpState = 0f
             val pending = ArrayList<Cmd>()
             val out = FloatArray(256)
+            var lim = 1f                                           // output limiter gain
             while (running) {
                 while (true) {
                     val c = queue.poll() ?: break
                     if (c.wait <= 0) trigger(c) else pending.add(c)
                 }
                 for (i in out.indices) {
-                    if (pending.isNotEmpty()) {
-                        for (k in pending.indices.reversed()) {
-                            val c = pending[k]
-                            if (--c.wait <= 0) { trigger(c); pending.removeAt(k) }
-                        }
+                    var k = pending.size - 1                         // (plain loop: no objects created per sample, so no GC pauses)
+                    while (k >= 0) {
+                        val c = pending[k]
+                        if (--c.wait <= 0) { trigger(c); pending.removeAt(k) }
+                        k--
                     }
                     var s = 0f
                     var smp = 0f
@@ -342,9 +360,20 @@ class GuitarSynth {
                     var m = s
                     for (j in modes.indices) m += gains[j] * modes[j].process(s)
                     lpState += 0.6f * (m - lpState)               // soft top roll-off (~6 kHz)
-                    out[i] = tanh(lpState * 0.6f + smp)
+                    // limiter: a loud strum used to be squashed by tanh (heard as crackle/fuzz). Now the level is
+                    // pulled down smoothly instead, and tanh only catches what's left.
+                    val x = (lpState * 0.6f + smp) * 0.85f
+                    val a = abs(x)
+                    val need = if (a > 0.9f) 0.9f / a else 1f
+                    lim = if (need < lim) lim + (need - lim) * 0.3f else lim + (1f - lim) * 0.0004f
+                    out[i] = tanh(x * lim)
                 }
                 track.write(out, 0, out.size, AudioTrack.WRITE_BLOCKING)
+                val under = track.underrunCount                    // ran dry? give it a little more buffer (only as much as needed)
+                if (under > lastUnderruns) {
+                    lastUnderruns = under
+                    track.bufferSizeInFrames = min(capacity, track.bufferSizeInFrames + 128)
+                }
             }
             track.stop(); track.release()
         }.also { it.priority = Thread.MAX_PRIORITY; it.start() }

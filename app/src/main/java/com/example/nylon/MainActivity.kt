@@ -64,7 +64,7 @@ import kotlin.math.sin
 const val VISIBLE = 5f      // frets visible at once (bigger touch targets)
 const val TOTAL = 22        // frets on the neck
 const val MAX_BEND_ROWS = 0.8f   // furthest a bent string can be pulled, in string-spacings (stays clear of the next string)
-const val MAX_CAPO = 12
+const val MAX_CAPO = TOTAL
 const val MAX_SLOTS = 24    // chord buttons at the top (6 are shown at once, the rest scroll)
 val NOTES = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 
@@ -392,7 +392,7 @@ fun GuitarApp(state: GuitarState) {
                         }
                         Fretboard(state, Modifier.weight(1f).fillMaxHeight())
                     }
-                    FretRail(state.scroll, { state.scroll = it }, Modifier.fillMaxWidth().height(36.dp).padding(top = 6.dp))
+                    FretRail(state.scroll, { state.scroll = it }, state.capo, Modifier.fillMaxWidth().height(36.dp).padding(top = 6.dp))
                 }
                 // ---- Right: strings (1/4) ----
                 Column(Modifier.weight(1f).fillMaxHeight()) {
@@ -443,7 +443,7 @@ fun ControlStrip(state: GuitarState, modifier: Modifier) {
         StripButton("Slap", false, Modifier.weight(1f).fillMaxHeight(),
             Modifier.pointerInput(Unit) { detectTapGestures(onPress = { state.slap() }) })
         // tap = put the capo on (at the first fret you can see) or take it off; drag the bar on the neck to move it
-        StripButton(if (state.capo == 0) "Capo" else "Capo ${state.capo}", state.capo > 0, Modifier.weight(1f).fillMaxHeight(),
+        StripButton("Capo", state.capo > 0, Modifier.weight(1f).fillMaxHeight(),
             Modifier.clickable { state.capo = if (state.capo > 0) 0 else max(1, floor(state.scroll).toInt() + 1) })
     }
 }
@@ -692,7 +692,7 @@ fun Fretboard(state: GuitarState, modifier: Modifier) {
 }
 
 @Composable
-fun FretRail(scroll: Float, onScroll: (Float) -> Unit, modifier: Modifier) {
+fun FretRail(scroll: Float, onScroll: (Float) -> Unit, capo: Int, modifier: Modifier) {
     val cs = MaterialTheme.colorScheme
     val tm = rememberTextMeasurer()
     val cur by rememberUpdatedState(scroll)
@@ -715,7 +715,11 @@ fun FretRail(scroll: Float, onScroll: (Float) -> Unit, modifier: Modifier) {
         for (k in 1..TOTAL) {
             val t = tm.measure("$k", TextStyle(fontSize = 10.sp))
             val x = (k - 0.5f) / TOTAL * size.width
-            drawText(t, cs.onSurfaceVariant, Offset(x - t.size.width / 2f, h * 0.40f - t.size.height / 2f))
+            if (k == capo) {                                   // where the capo is, on the map
+                val cw = size.width / TOTAL * 0.8f
+                drawRoundRect(cs.secondary, Offset(x - cw / 2f, h * 0.08f), Size(cw, h * 0.84f), CornerRadius(cw / 2f))
+            }
+            drawText(t, if (k == capo) cs.onSecondary else cs.onSurfaceVariant, Offset(x - t.size.width / 2f, h * 0.40f - t.size.height / 2f))
             // fret markers, like the inlays on a real neck (double dot at 12)
             val dot = cs.onSurfaceVariant.copy(alpha = 0.75f)
             val dr = 2.2.dp.toPx(); val dyy = h * 0.80f

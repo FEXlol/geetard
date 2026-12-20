@@ -248,12 +248,11 @@ class GuitarSynth {
         val wait = (delayMs * sr / 1000f).toInt()
         val k = semis.coerceIn(0, SampleBank.maxFret(string))
         // recorded layers: 0 = finger (dark/soft), 1 = medium pick, 2 = hard pick (bright)
-        // a down-stroke and an up-stroke of the same strength are clearly different recordings: the up-stroke
-        // is the next layer down (lighter, darker), so tapping a string over and over audibly alternates
-        val downLayer = if (vel < 0.30f) 0 else if (vel < 0.72f) 1 else 2
+        // down- and up-strokes are different recordings: a down-stroke is the bright, hard-picked take, an up-stroke the
+        // softer medium take. Same rule on every string; never the muddy finger recording unless you play really softly.
         val want = if (mute) (if (freq > 250.0) 0 else 1)       // muted: light-pick recording; treble notes use the darker finger one
-                   else if (down) downLayer
-                   else max(min(1, downLayer), downLayer - 1)   // same rule on every string so a strum sounds even: an up-stroke is one layer lighter but never drops to the muddy finger recording
+                   else if (down) { if (vel < 0.30f) 0 else if (vel < 0.50f) 1 else 2 }
+                   else           { if (vel < 0.30f) 0 else 1 }
         var layer = want
         var data = bank.get(layer, string, k)
         if (data == null) {                                       // not decoded yet: nearest layer that is

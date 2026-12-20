@@ -102,7 +102,8 @@ class GuitarState(private val synth: GuitarSynth, initialSlots: List<Pair<Int, I
     private fun freq(s: Int, fret: Int) = 440.0 * 2.0.pow((midi(s, fret) - 69 + cents / 100.0) / 12.0)
 
     fun playAt(s: Int, fret: Int, vel: Float, delayMs: Float = 0f) {
-        synth.pluck(s, freq(s, fret), vel, delayMs)
+        // semis = which recorded note this is relative to a standard-tuned open string (fret + tuning offset)
+        synth.pluck(s, freq(s, fret), vel, delayMs, offsets[s] + fret, cents)
         val now = System.nanoTime() + (delayMs * 1e6f).toLong()
         stamps[s] = now; amps[s] = vel; lastAny = now
     }
@@ -117,6 +118,7 @@ class MainActivity : ComponentActivity() {
     private val synth = GuitarSynth()
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        synth.loadSamples(applicationContext)     // real nylon recordings, decoded in the background
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowCompat.getInsetsController(window, window.decorView).apply {
             hide(WindowInsetsCompat.Type.systemBars())

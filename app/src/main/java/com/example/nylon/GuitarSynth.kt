@@ -31,8 +31,10 @@ class GuitarSynth {
     private val smpGain = 0.75f
     private val LAYER_TRIM = floatArrayOf(1.1f, 0.9f, 0.55f)     // evens out loudness between the recorded layers
 
+    /** kind: 0 = normal pluck, 1 = muted hit (dead note / palm mute), 2 = slap hit on one string,
+     *  3 = damp (stop the string ringing), 4 = body thump of a slap */
     private class Cmd(val s: Int, val freq: Double, val vel: Float, var wait: Int,
-                      val smp: ShortArray? = null, val step: Double = 1.0, val gain: Float = 0f)
+                      val smp: ShortArray? = null, val step: Double = 1.0, val gain: Float = 0f, val kind: Int = 0)
 
     /** plays one recorded sample with linear interpolation (handles tuning offsets / fine tune as a rate change) */
     private class SmpPlayer {
@@ -140,7 +142,27 @@ class GuitarSynth {
             cur.start(data, step, gain)
             active = false                                   // silence any synthesized ring on this string
         }
-        fun nextSample(): Float = cur.next() + old.next()
+        // "rubbing" noise burst used for muted strums and slaps (filtered noise, no pitch)
+        var scr = 0; var scrLen = 1; var scrAmp = 0f; var scrLp = 0f; var scrCoef = 0.3f
+        fun scratch(amp: Float, coef: Float, len: Int) {
+            scr = len; scrLen = len; scrCoef = coef
+            scrAmp = amp / sqrt(coef / (2f - coef))          // keeps the level the same whatever the filter
+        }
+        /** stop whatever is ringing on this string (quick fade, no click) */
+        fun damp() {
+            if (cur.d != null && cur.fade == 0) { cur.fadeLen = 2200; cur.fade = 2200 }
+            active = false
+        }
+        fun nextSample(): Float {
+            var y = cur.next() + old.next()
+            if (scr > 0) {
+                val e = scr.toFloat() / scrLen
+                scrLp += scrCoef * ((Random.nextFloat() * 2f - 1f) - scrLp)
+                y += scrLp * scrAmp * e * e
+                scr--
+            }
+            return y
+        }
         fun bend(semis: Float) { cur.target = 2f.pow(semis / 12f) }
         val l1 = Loop(); val l2 = Loop()
         var active = false
@@ -182,7 +204,7 @@ class GuitarSynth {
      * Uses a real recording when one is ready, otherwise the synthesized string at [freq].
      */
     fun pluck(string: Int, freq: Double, vel: Float, delayMs: Float = 0f, semis: Int = 0, cents: Float = 0f,
-              down: Boolean = true) {
+              down: Boolean = true, mute: Boolean = false) {
         val wait = (delayMs * sr / 1000f).toInt()
         val k = semis.coerceIn(0, SampleBank.maxFret(string))
         // recorded layers: 0 = finger (dark/soft), 1 = medium pick, 2 = hard pick (bright)
@@ -196,19 +218,44 @@ class GuitarSynth {
                 data = bank.get(alt, string, k); if (data != null) { layer = alt; break }
             }
         }
-        if (data == null) { queue.add(Cmd(string, freq, vel, wait)); return }
+        if (data == null) { queue.add(Cmd(string, freq, vel, wait, kind = if (mute) 1 else 0)); return }
         // no two plucks are identical: tiny random level and pitch differences
         val vary = 0.95f + 0.10f * Random.nextFloat()
         val microCents = (Random.nextFloat() - 0.5f) * 3f
         val g = (0.7f + 0.5f * vel) * (if (down) 1f else 0.93f) * LAYER_TRIM[layer] * vary
         val shift = (semis - k) + (cents + microCents) / 100.0   // semitones away from the recorded pitch
         val step = 2.0.pow(shift / 12.0) * SampleBank.RATE / sr
-        queue.add(Cmd(string, freq, vel, wait, data, step, g * smpGain))
+        queue.add(Cmd(string, freq, vel, wait, data, step, g * smpGain, if (mute) 1 else 0))
     }
+
+    /** slap: the flat of the hand hits all the strings: a dead "chk" on every string plus a thump from the body */
+    fun slap(vel: Float) {
+        queue.add(Cmd(0, 0.0, vel, 0, kind = 4))
+        for (i in 0..5) queue.add(Cmd(i, 0.0, vel, (i * 0.7f * sr / 1000f).toInt(), kind = 2))
+    }
+
+    /** stop every string ringing (hand resting on the strings) */
+    fun damp() { for (i in 0..5) queue.add(Cmd(i, 0.0, 0f, 0, kind = 3)) }
+
+    // body thump of a slap (audio thread only)
+    private var thumpAmp = 0f; private var thumpPhase = 0.0
 
     private fun trigger(c: Cmd) {
         val v = voices[c.s]
-        if (c.smp != null) v.playSample(c.smp, c.step, c.gain) else v.pluck(sr, c.freq, c.vel)
+        when (c.kind) {
+            3 -> v.damp()
+            4 -> { thumpAmp = 0.55f * c.vel; thumpPhase = 0.0 }
+            2 -> { v.damp(); v.scratch(0.35f * c.vel, 0.5f, (0.07 * sr).toInt()) }
+            1 -> {
+                // muted: a very short, quiet hint of the note plus a rubbing noise. Low strings = duller noise.
+                if (c.smp != null) {
+                    v.playSample(c.smp, c.step, c.gain * 0.4f)
+                    v.cur.fadeLen = 1800; v.cur.fade = 1800
+                } else v.damp()
+                v.scratch(0.30f * c.vel, 0.10f + 0.08f * c.s, (0.06 * sr).toInt())
+            }
+            else -> if (c.smp != null) v.playSample(c.smp, c.step, c.gain) else v.pluck(sr, c.freq, c.vel)
+        }
     }
 
     @Synchronized fun start() {
@@ -253,6 +300,11 @@ class GuitarSynth {
                     var s = 0f
                     var smp = 0f
                     for (v in voices) { if (v.active) s += v.next(); smp += v.nextSample() }
+                    if (thumpAmp > 1e-4f) {
+                        smp += sin(thumpPhase).toFloat() * thumpAmp
+                        thumpPhase += 2 * PI * (80.0 + 70.0 * thumpAmp) / sr
+                        thumpAmp *= 0.9993f
+                    }
                     var m = s
                     for (j in modes.indices) m += gains[j] * modes[j].process(s)
                     lpState += 0.6f * (m - lpState)               // soft top roll-off (~6 kHz)

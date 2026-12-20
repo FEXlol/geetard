@@ -1,5 +1,7 @@
 package com.example.nylon
 
+import java.util.concurrent.ConcurrentHashMap
+
 /** Finds an easy-to-play fingering for any chord in any tuning. */
 object ChordFinder {
     val QUALITIES: List<Pair<String, IntArray>> = listOf(
@@ -9,64 +11,99 @@ object ChordFinder {
         "add9" to intArrayOf(0, 2, 4, 7), "6" to intArrayOf(0, 4, 7, 9), "5" to intArrayOf(0, 7)
     )
 
+    private val NONE = IntArray(0)
+    private val cache = ConcurrentHashMap<Long, IntArray>()
+
+    /** Same as [find] but remembered: picking a chord is instant after the first time (or after [prewarm]).
+     *  The returned array is shared, so don't modify it. */
+    fun findCached(open: IntArray, root: Int, quality: Int): IntArray? {
+        var key = root * 100L + quality
+        for (o in open) key = key * 12 + o
+        val hit = cache[key]
+        if (hit != null) return if (hit === NONE) null else hit
+        val r = find(open, root, QUALITIES[quality].second)
+        cache[key] = r ?: NONE
+        return r
+    }
+
     /** open = pitch class (0-11) of each open string. Returns fret per string: -1 muted, 0 open. */
     fun find(open: IntArray, root: Int, ivs: IntArray): IntArray? {
-        val tones = ivs.map { (root + it) % 12 }.toSet()
-        val req = (if (ivs.size >= 4) ivs.filter { it != 7 } else ivs.toList()).map { (root + it) % 12 }.toSet()
+        var tones = 0
+        var req = 0
+        for (iv in ivs) {
+            val bit = 1 shl ((root + iv) % 12)
+            tones = tones or bit
+            if (!(ivs.size >= 4 && iv == 7)) req = req or bit     // the fifth is optional in 4-note chords
+        }
         val minPlayed = if (ivs.size <= 2) 3 else 4
         var best: IntArray? = null
         var bestScore = -1e9
         val cur = IntArray(6)
+        val opts = Array(6) { IntArray(6) }
+        val nOpts = IntArray(6)
+        val idx = IntArray(6)
         for (strict in booleanArrayOf(true, false)) {
             for (w in 0..10) {
-                val opts = Array(6) { s ->
-                    val l = ArrayList<Int>()
-                    l.add(-1)
-                    val frets = if (w == 0) 0..4 else w..(w + 3)
-                    for (f in frets) if ((open[s] + f) % 12 in tones) l.add(f)
-                    l
+                val lo = if (w == 0) 0 else w
+                val hi = if (w == 0) 4 else w + 3
+                for (s in 0..5) {
+                    var n = 0
+                    opts[s][n++] = -1
+                    for (f in lo..hi) if ((tones shr ((open[s] + f) % 12)) and 1 == 1) opts[s][n++] = f
+                    nOpts[s] = n
+                    idx[s] = 0
                 }
-                fun eval() {
-                    var first = -1; var last = -1
-                    for (s in 0..5) if (cur[s] >= 0) { if (first < 0) first = s; last = s }
-                    if (first < 0) return
-                    var played = 0
-                    for (s in first..last) { if (cur[s] < 0) return; played++ }
-                    if (played < minPlayed) return
-                    if (strict && (open[first] + cur[first]) % 12 != root) return
-                    val pcs = HashSet<Int>()
-                    for (s in first..last) pcs.add((open[s] + cur[s]) % 12)
-                    if (!pcs.containsAll(req)) return
-                    val fr = (first..last).map { cur[it] }.filter { it > 0 }
-                    var fingers = fr.size
-                    if (fr.isNotEmpty()) {
-                        val mn = fr.min()
-                        val atMin = (first..last).filter { cur[it] == mn }
-                        if (atMin.size >= 2) {
-                            val lo = atMin.first(); val hi = atMin.last()
-                            if ((lo..hi).none { cur[it] < mn }) fingers = 1 + fr.count { it > mn }
-                        }
-                    }
-                    if (fingers > 4) return
-                    // Position is judged by where the fingers actually are (not by the search window), and the
-                    // open-position bonus only applies to shapes that really use an open string. Otherwise a
-                    // fret-2 barre like x24242 was beating the real B7 (x21202).
-                    val pos = if (fr.isEmpty()) 0 else fr.min() - 1
-                    val usesOpen = (first..last).any { cur[it] == 0 }
-                    val score = played * 2.0 - fingers * 1.2 - pos * 1.0 + (if (usesOpen) 1.0 else 0.0)
-                    if (score > bestScore) {
-                        bestScore = score
+                while (true) {
+                    for (s in 0..5) cur[s] = opts[s][idx[s]]
+                    val sc = score(cur, open, root, strict, req, minPlayed)
+                    if (sc > bestScore) {
+                        bestScore = sc
+                        var first = 0; while (cur[first] < 0) first++
+                        var last = 5; while (cur[last] < 0) last--
                         best = IntArray(6) { if (it in first..last) cur[it] else -1 }
                     }
+                    var p = 5
+                    while (p >= 0) { idx[p]++; if (idx[p] < nOpts[p]) break; idx[p] = 0; p-- }
+                    if (p < 0) break
                 }
-                fun rec(s: Int) {
-                    if (s == 6) { eval(); return }
-                    for (f in opts[s]) { cur[s] = f; rec(s + 1) }
-                }
-                rec(0)
             }
             if (best != null) break
         }
         return best
+    }
+
+    /** how good (easy, complete, low on the neck) a shape is; -1e18 = not a valid shape */
+    private fun score(cur: IntArray, open: IntArray, root: Int, strict: Boolean, req: Int, minPlayed: Int): Double {
+        val bad = -1e18
+        var first = -1; var last = -1
+        for (s in 0..5) if (cur[s] >= 0) { if (first < 0) first = s; last = s }
+        if (first < 0) return bad
+        for (s in first..last) if (cur[s] < 0) return bad
+        val played = last - first + 1
+        if (played < minPlayed) return bad
+        if (strict && (open[first] + cur[first]) % 12 != root) return bad
+        var pcs = 0
+        for (s in first..last) pcs = pcs or (1 shl ((open[s] + cur[s]) % 12))
+        if (pcs and req != req) return bad
+        // fingers: every fretted string, except a barre (several strings at the lowest fret) counts once
+        var fretted = 0; var mn = Int.MAX_VALUE
+        for (s in first..last) if (cur[s] > 0) { fretted++; if (cur[s] < mn) mn = cur[s] }
+        var fingers = fretted
+        var usesOpen = false
+        for (s in first..last) if (cur[s] == 0) usesOpen = true
+        if (fretted > 0) {
+            var atMin = 0; var lo = -1; var hi = -1
+            for (s in first..last) if (cur[s] == mn) { atMin++; if (lo < 0) lo = s; hi = s }
+            if (atMin >= 2) {
+                var clear = true
+                for (s in lo..hi) if (cur[s] < mn) clear = false
+                if (clear) { var above = 0; for (s in first..last) if (cur[s] > mn) above++; fingers = 1 + above }
+            }
+        }
+        if (fingers > 4) return bad
+        // Position is judged by where the fingers actually are (not by the search window), and the
+        // open-position bonus only applies to shapes that really use an open string.
+        val pos = if (fretted == 0) 0 else mn - 1
+        return played * 2.0 - fingers * 1.2 - pos * 1.0 + (if (usesOpen) 1.0 else 0.0)
     }
 }

@@ -12,7 +12,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Real nylon-guitar recordings (CC0, "Meta nylon guitar", see assets/LICENSE-nylon-samples.txt).
- * One recording per string and fret (0..18/19), two layers: 0 = finger (soft), 1 = pick/nail (hard).
+ * One recording per string and fret (0..18/19), three layers: 0 = finger (soft), 1 = medium pick, 2 = hard pick.
  * All samples are mono, 32 kHz, trimmed to the pluck and pitch-corrected to A=440.
  *
  * assets/nylon.pack is produced by tools/build_pack.py. Samples are decoded on background threads
@@ -21,7 +21,7 @@ import java.util.concurrent.TimeUnit
 class SampleBank {
     companion object {
         const val RATE = 32000
-        const val LAYERS = 2
+        const val LAYERS = 3
         const val STRINGS = 6
         const val FRETS = 20
         fun maxFret(string: Int) = if (string == 0 || string == 5) 19 else 18

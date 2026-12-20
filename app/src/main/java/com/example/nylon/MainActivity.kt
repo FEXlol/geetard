@@ -46,6 +46,8 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -72,13 +74,26 @@ fun loadSlots(ctx: Context): List<Pair<Int, Int>> {
     } catch (e: Exception) { DEFAULT_SLOTS }
 }
 
-class GuitarState(private val synth: GuitarSynth, initialSlots: List<Pair<Int, Int>>) {
+fun loadOffsets(ctx: Context): List<Int> {
+    val str = ctx.getSharedPreferences("nylon", Context.MODE_PRIVATE).getString("tuning", null) ?: return List(6) { 0 }
+    return try {
+        val l = str.split(",").map { it.toInt().coerceIn(-12, 12) }
+        if (l.size == 6) l else List(6) { 0 }
+    } catch (e: Exception) { List(6) { 0 } }
+}
+
+fun loadCents(ctx: Context): Float = ctx.getSharedPreferences("nylon", Context.MODE_PRIVATE).getFloat("cents", 0f).coerceIn(-50f, 50f)
+
+class GuitarState(private val synth: GuitarSynth, initialSlots: List<Pair<Int, Int>>,
+                  initialOffsets: List<Int> = List(6) { 0 }, initialCents: Float = 0f) {
     val base = intArrayOf(40, 45, 50, 55, 59, 64)            // E2 A2 D3 G3 B3 E4 (index 0 = low E)
-    val offsets = mutableStateListOf(0, 0, 0, 0, 0, 0)        // per-string tuning, semitones
-    var cents by mutableFloatStateOf(0f)
+    val offsets = mutableStateListOf<Int>().apply { addAll(initialOffsets) }   // per-string tuning, semitones (saved)
+    var cents by mutableFloatStateOf(initialCents)
     var soundOnTouch by mutableStateOf(false)
     var autoFret by mutableStateOf(true)                      // chord shape is fretted for you
     var touched by mutableStateOf<Map<Int, Int>>(emptyMap())  // string -> fret held by your fingers
+    var barres by mutableStateOf<List<IntArray>>(emptyList()) // your barres: [fret, topRow, bottomRow]
+    var bendDy by mutableStateOf<Map<Int, Float>>(emptyMap()) // string -> how far (px) your finger pulled it sideways
     val slots = mutableStateListOf<Pair<Int, Int>>().apply { addAll(initialSlots) }   // (root, quality) chord slots
     var sel by mutableIntStateOf(-1)                          // selected slot (-1 = free play)
     val rootPc: Int get() = slots.getOrNull(sel)?.first ?: -1
@@ -98,14 +113,45 @@ class GuitarState(private val synth: GuitarSynth, initialSlots: List<Pair<Int, I
         return if (tied.size == 1) tied.first() else if (0 in tied) 0 else tied.minBy { abs(it) }
     }
 
-    /** fret per string for the selected chord: -1 muted, 0 open */
+    /** pitch class of each open string as the chord finder should see it (shapes follow the tuning) */
+    fun openPcs(): IntArray { val sh = tuningShift(); return IntArray(6) { Math.floorMod(base[it] + offsets[it] - sh, 12) } }
+
+    /** fret per string for the selected chord: -1 muted, 0 open (remembered, so picking a chord is instant) */
     val chord: IntArray? by derivedStateOf {
-        if (rootPc < 0) null
+        if (rootPc < 0) null else ChordFinder.findCached(openPcs(), rootPc, quality)
+    }
+
+    /** where the selected chord has a real barre: [fret, topRow, bottomRow] */
+    val chordBarre: IntArray? by derivedStateOf {
+        val c = chord
+        var mn = Int.MAX_VALUE
+        if (c != null) for (f in c) if (f > 0 && f < mn) mn = f
+        if (c == null || mn == Int.MAX_VALUE) null
         else {
-            val sh = tuningShift()
-            ChordFinder.find(IntArray(6) { Math.floorMod(base[it] + offsets[it] - sh, 12) }, rootPc, ChordFinder.QUALITIES[quality].second)
+            var lo = -1; var hi = -1; var cnt = 0
+            for (s in 0..5) if (c[s] == mn) { cnt++; if (lo < 0) lo = s; hi = s }
+            if (cnt >= 2 && hi - lo >= 2 && (lo..hi).all { c[it] >= mn }) intArrayOf(mn, 5 - hi, 5 - lo) else null
         }
     }
+
+    /** neck position that shows a chord shape */
+    fun scrollFor(c: IntArray): Float? {
+        var mx = 0; var mn = Int.MAX_VALUE
+        for (f in c) if (f > 0) { mx = max(mx, f); mn = min(mn, f) }
+        if (mx == 0) return null
+        val target = if (mx <= VISIBLE.toInt()) 0f else (mn - 1).toFloat()
+        return target.coerceIn(0f, TOTAL - VISIBLE)
+    }
+
+    /** pick a chord slot (-1 = none); the neck jumps straight to its shape */
+    fun select(i: Int) {
+        sel = i
+        val sl = slots.getOrNull(i) ?: return
+        ChordFinder.findCached(openPcs(), sl.first, sl.second)?.let { c -> scrollFor(c)?.let { scroll = it } }
+    }
+
+    /** work the chord finder for every slot ahead of time (call off the main thread with a snapshot) */
+    fun prewarm(open: IntArray, list: List<Pair<Int, Int>>) { for ((r, q) in list) ChordFinder.findCached(open, r, q) }
 
     fun chordName(): String =
         if (rootPc < 0) "Nylon" else NOTES[rootPc] + (if (quality == 0) "" else ChordFinder.QUALITIES[quality].first)
@@ -117,16 +163,25 @@ class GuitarState(private val synth: GuitarSynth, initialSlots: List<Pair<Int, I
     fun name(s: Int, fret: Int = 0) = NOTES[Math.floorMod(midi(s, fret), 12)]
     private fun freq(s: Int, fret: Int) = 440.0 * 2.0.pow((midi(s, fret) - 69 + cents / 100.0) / 12.0)
 
-    fun playAt(s: Int, fret: Int, vel: Float, delayMs: Float = 0f) {
+    fun playAt(s: Int, fret: Int, vel: Float, delayMs: Float = 0f, down: Boolean = true) {
         // semis = which recorded note this is relative to a standard-tuned open string (fret + tuning offset)
-        synth.pluck(s, freq(s, fret), vel, delayMs, offsets[s] + fret, cents)
+        synth.pluck(s, freq(s, fret), vel, delayMs, offsets[s] + fret, cents, down)
         val now = System.nanoTime() + (delayMs * 1e6f).toLong()
         stamps[s] = now; amps[s] = vel; lastAny = now
     }
-    fun pluck(s: Int, vel: Float, delayMs: Float = 0f) {
+    fun pluck(s: Int, vel: Float, delayMs: Float = 0f, down: Boolean = true) {
         val f = effective(s)
         if (f < 0) return
-        playAt(s, f, vel, delayMs)
+        playAt(s, f, vel, delayMs, down)
+    }
+    /** bend the string you're holding: [dy] = finger offset in px (drawn), [semis] = pitch change */
+    fun setBend(s: Int, dy: Float, semis: Float) {
+        bendDy = bendDy + (s to dy)
+        synth.bend(s, semis)
+    }
+    fun endBend(s: Int) {
+        bendDy = bendDy - s
+        synth.bend(s, 0f)
     }
 }
 
@@ -140,7 +195,7 @@ class MainActivity : ComponentActivity() {
             hide(WindowInsetsCompat.Type.systemBars())
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
-        setContent { NylonTheme { GuitarApp(remember { GuitarState(synth, loadSlots(applicationContext)) }) } }
+        setContent { NylonTheme { GuitarApp(remember { GuitarState(synth, loadSlots(applicationContext), loadOffsets(applicationContext), loadCents(applicationContext)) }) } }
     }
     override fun onStart() { super.onStart(); synth.start() }
     override fun onStop() { super.onStop(); synth.stop() }
@@ -175,13 +230,19 @@ fun GuitarApp(state: GuitarState) {
         ctx.getSharedPreferences("nylon", Context.MODE_PRIVATE).edit()
             .putString("slots", state.slots.joinToString(",") { "${it.first}:${it.second}" }).apply()
     }
-    // when a chord is picked, slide the neck to where its shape lives
+    LaunchedEffect(state.offsets.toList(), state.cents) {       // tuning survives a restart
+        ctx.getSharedPreferences("nylon", Context.MODE_PRIVATE).edit()
+            .putString("tuning", state.offsets.joinToString(",")).putFloat("cents", state.cents).apply()
+    }
+    // work out every chord shape ahead of time so tapping a chord never has to think
+    LaunchedEffect(state.slots.toList(), state.offsets.toList()) {
+        val open = state.openPcs(); val list = state.slots.toList()
+        withContext(Dispatchers.Default) { state.prewarm(open, list) }
+    }
+    // when the tuning changes the shape changes: keep the neck where the new shape lives
     LaunchedEffect(state.chord?.toList()) {
         val c = state.chord ?: return@LaunchedEffect
-        val fretted = c.filter { it > 0 }
-        if (fretted.isEmpty()) return@LaunchedEffect
-        val target = if (fretted.max() <= VISIBLE.toInt()) 0f else (fretted.min() - 1).toFloat()
-        state.scroll = target.coerceIn(0f, TOTAL - VISIBLE)
+        state.scrollFor(c)?.let { state.scroll = it }
     }
 
     Surface(Modifier.fillMaxSize(), color = cs.surface) {
@@ -193,9 +254,18 @@ fun GuitarApp(state: GuitarState) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(state.chordName(), Modifier.width(64.dp), style = MaterialTheme.typography.titleLarge, color = cs.primary)
                 BoxWithConstraints(Modifier.weight(1f)) {
-                  val slotW = (maxWidth - 8.dp * 5) / 6            // 6 fit on screen; more scroll sideways
+                  // all chord buttons share one width: full size up to 6, then they squeeze together to fit
+                  // (down to 34dp, past that the row scrolls). Text shrinks with them.
+                  val n = state.slots.size
+                  val gapV = if (n > 8) 4f else 8f
+                  val plusV = if (n < MAX_SLOTS) 44f + gapV else 0f
+                  val sixV = (maxWidth.value - 8f * 5) / 6f
+                  val fitV = if (n == 0) sixV else (maxWidth.value - plusV - gapV * (n - 1)) / n
+                  val slotWv = fitV.coerceIn(minOf(34f, sixV), sixV)
+                  val slotW = slotWv.dp
+                  val chordFont = (16f * slotWv / 78f).coerceIn(9f, 16f).sp
                   Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
-                      horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                      horizontalArrangement = Arrangement.spacedBy(gapV.dp)) {
                     state.slots.forEachIndexed { i, (r, q) ->
                         val on = state.sel == i
                         Box(
@@ -203,12 +273,12 @@ fun GuitarApp(state: GuitarState) {
                                 .clip(RoundedCornerShape(if (on) 14.dp else 22.dp))
                                 .background(if (on) cs.primary else cs.secondaryContainer)
                                 .combinedClickable(
-                                    onClick = { state.sel = if (on) -1 else i },
-                                    onLongClick = { state.sel = i; editing = i }),
+                                    onClick = { state.select(if (on) -1 else i) },
+                                    onLongClick = { state.select(i); editing = i }),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(NOTES[r] + (if (q == 0) "" else ChordFinder.QUALITIES[q].first),
-                                style = MaterialTheme.typography.titleMedium,
+                                style = MaterialTheme.typography.titleMedium, fontSize = chordFont, maxLines = 1, softWrap = false,
                                 color = if (on) cs.onPrimary else cs.onSecondaryContainer)
                         }
                     }
@@ -216,7 +286,7 @@ fun GuitarApp(state: GuitarState) {
                         Box(
                             Modifier.height(44.dp).widthIn(min = 44.dp).clip(RoundedCornerShape(22.dp))
                                 .background(cs.secondaryContainer)
-                                .clickable { state.slots.add(0 to 0); state.sel = state.slots.size - 1; editing = state.sel },
+                                .clickable { state.slots.add(0 to 0); state.select(state.slots.size - 1); editing = state.sel },
                             contentAlignment = Alignment.Center
                         ) { Text("+", style = MaterialTheme.typography.titleLarge, color = cs.onSecondaryContainer) }
                     }
@@ -256,7 +326,7 @@ fun GuitarApp(state: GuitarState) {
     if (showTuning) TuningSheet(state) { showTuning = false }
     if (editing in state.slots.indices) {
         val (r, q) = state.slots[editing]
-        ChordEditDialog(r, q, { nr, nq -> state.slots[editing] = nr to nq; state.sel = editing },
+        ChordEditDialog(r, q, { nr, nq -> state.slots[editing] = nr to nq; state.select(editing) },
             onRemove = {
                 val i = editing
                 state.slots.removeAt(i)
@@ -339,6 +409,18 @@ private fun DrawScope.finger(tm: TextMeasurer, text: String, cx: Float, cy: Floa
     }
 }
 
+/** one finger on the fretboard */
+private class Touch(val row0: Int, val fret: Int, val downY: Float) {
+    var row1 = row0            // the other end of a barre
+    var mode = 0               // 0 = just pressed, 1 = barre (quick swipe), 2 = bend (slow drag)
+    var moveT = -1L            // when the finger first started to move
+}
+
+private fun DrawScope.noteText(tm: TextMeasurer, text: String, cx: Float, cy: Float, color: Color) {
+    val t = tm.measure(text, TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Bold))
+    drawText(t, color, Offset(cx - t.size.width / 2f, cy - t.size.height / 2f))
+}
+
 @Composable
 fun Fretboard(state: GuitarState, modifier: Modifier) {
     val cs = MaterialTheme.colorScheme
@@ -347,35 +429,64 @@ fun Fretboard(state: GuitarState, modifier: Modifier) {
 
     Canvas(modifier.pointerInput(Unit) {
         awaitPointerEventScope {
-            // per finger: [startRow, currentRow, fret]. Dragging a finger down/up across strings = barre.
-            val touches = HashMap<PointerId, IntArray>()
+            val touches = HashMap<PointerId, Touch>()
             while (true) {
                 val ev = awaitPointerEvent()
                 val w = size.width.toFloat(); val h = size.height.toFloat()
-                val fw = w / VISIBLE
+                val fw = w / VISIBLE; val rowH = h / 6f
+                val jitter = 3.dp.toPx(); val slop = 12.dp.toPx()
+                val quick = 0.12f * density                       // px per ms: faster than this = barre, slower = bend
+                fun rowAt(y: Float) = (y / h * 6).toInt().coerceIn(0, 5)
                 for (c in ev.changes) {
                     if (c.pressed) {
-                        val row = (c.position.y / h * 6).toInt().coerceIn(0, 5)
-                        val fret = ((c.position.x / fw + scrollNow).toInt() + 1).coerceIn(1, TOTAL)
-                        val old = touches[c.id]
-                        if (old == null) {
-                            touches[c.id] = intArrayOf(row, row, fret)
+                        val t = touches[c.id]
+                        if (t == null) {
+                            // the note under the finger is fixed from now until it lifts
+                            val row = rowAt(c.position.y)
+                            val fret = ((c.position.x / fw + scrollNow).toInt() + 1).coerceIn(1, TOTAL)
+                            touches[c.id] = Touch(row, fret, c.position.y)
                             if (state.soundOnTouch) state.playAt(5 - row, fret, 0.7f)
-                        } else if (old[1] != row || old[2] != fret) {
-                            old[1] = row; old[2] = fret
-                            if (state.soundOnTouch) state.playAt(5 - row, fret, 0.7f)
+                        } else {
+                            val dy = c.position.y - t.downY
+                            if (t.mode == 0) {
+                                if (t.moveT < 0 && abs(dy) > jitter) t.moveT = c.uptimeMillis
+                                if (abs(dy) > slop) {
+                                    val speed = abs(dy) / (c.uptimeMillis - t.moveT).coerceAtLeast(1L)
+                                    t.mode = if (!state.soundOnTouch || speed >= quick) 1 else 2
+                                }
+                            }
+                            if (t.mode == 1) {
+                                val row = rowAt(c.position.y)
+                                if (row != t.row1) {
+                                    val lo0 = min(t.row0, t.row1); val hi0 = max(t.row0, t.row1)
+                                    t.row1 = row
+                                    if (state.soundOnTouch) {          // sound the strings the barre just reached
+                                        var j = 0
+                                        if (row > hi0) for (r in hi0 + 1..row) state.playAt(5 - r, t.fret, 0.7f, j++ * 9f)
+                                        else if (row < lo0) for (r in lo0 - 1 downTo row) state.playAt(5 - r, t.fret, 0.7f, j++ * 9f)
+                                    }
+                                }
+                            } else if (t.mode == 2) {
+                                val shown = dy.coerceIn(-rowH * 1.6f, rowH * 1.6f)
+                                // pulling a string sideways sharpens it, either way: one string-width = a whole tone
+                                state.setBend(5 - t.row0, shown, (abs(shown) / rowH * 2f).coerceAtMost(3f))
+                            }
                         }
-                    } else touches.remove(c.id)
+                    } else {
+                        val t = touches.remove(c.id)
+                        if (t != null && t.mode == 2) state.endBend(5 - t.row0)
+                    }
                     c.consume()
                 }
                 val m = HashMap<Int, Int>()
+                val bars = ArrayList<IntArray>()
                 for (t in touches.values) {
-                    for (r in min(t[0], t[1])..max(t[0], t[1])) {
-                        val s = 5 - r
-                        m[s] = max(m[s] ?: 0, t[2])
-                    }
+                    val lo = min(t.row0, t.row1); val hi = max(t.row0, t.row1)
+                    for (r in lo..hi) { val st = 5 - r; m[st] = max(m[st] ?: 0, t.fret) }
+                    if (hi > lo) bars.add(intArrayOf(t.fret, lo, hi))
                 }
                 state.touched = m
+                state.barres = bars
             }
         }
     }) {
@@ -398,20 +509,48 @@ fun Fretboard(state: GuitarState, modifier: Modifier) {
         }
         for (r in 0..5) {
             val s = 5 - r; val y = (r + 0.5f) * rowH
-            drawLine(if (s < 3) wound else clear, Offset(0f, y), Offset(size.width, y), thick[s].dp.toPx())
+            val col = if (s < 3) wound else clear
+            val dy = state.bendDy[s]
+            val f = state.touched[s]
+            if (dy == null || f == null) drawLine(col, Offset(0f, y), Offset(size.width, y), thick[s].dp.toPx())
+            else {   // a string being bent: it kinks around your finger
+                val p = Path().apply {
+                    moveTo(0f, y); lineTo((f - 1 - scroll) * fw, y)
+                    lineTo((f - 0.5f - scroll) * fw, y + dy); lineTo(size.width, y)
+                }
+                drawPath(p, col, style = Stroke(thick[s].dp.toPx(), join = androidx.compose.ui.graphics.StrokeJoin.Round))
+            }
         }
         val rr = min(rowH * 0.4f, fw * 0.32f)
+        fun capsule(f: Int, topRow: Int, botRow: Int, color: Color) {
+            val cx = (f - 0.5f - scroll) * fw
+            if (cx < -rr * 2 || cx > size.width + rr * 2) return
+            val top = (topRow + 0.5f) * rowH - rr; val bottom = (botRow + 0.5f) * rowH + rr
+            drawRoundRect(color, Offset(cx - rr, top), Size(2 * rr, bottom - top), CornerRadius(rr))
+        }
         // chord shape: solid when auto-fret is on, hollow guide rings when off
         val ch = state.chord
+        val cb = state.chordBarre
+        val drawChordBarre = ch != null && cb != null && state.autoFret &&
+            (cb[1]..cb[2]).all { state.touched[5 - it] == null }
+        if (drawChordBarre && cb != null) capsule(cb[0], cb[1], cb[2], cs.tertiary)
         if (ch != null) for (s in 0..5) {
             val f = ch[s]
-            if (f >= 1 && state.touched[s] == null)
-                finger(tm, state.name(s, f), (f - 0.5f - scroll) * fw, (5 - s + 0.5f) * rowH, rr,
-                    cs.tertiary, cs.onTertiary, ring = !state.autoFret)
+            if (f < 1 || state.touched[s] != null) continue
+            val cx = (f - 0.5f - scroll) * fw; val cy = (5 - s + 0.5f) * rowH
+            if (drawChordBarre && cb != null && f == cb[0] && (5 - s) in cb[1]..cb[2]) {
+                if (cx > -rr * 2 && cx < size.width + rr * 2) noteText(tm, state.name(s, f), cx, cy, cs.onTertiary)   // inside the barre
+            } else finger(tm, state.name(s, f), cx, cy, rr, cs.tertiary, cs.onTertiary, ring = !state.autoFret)
         }
-        // your own fingers
-        for ((s, f) in state.touched)
-            finger(tm, state.name(s, f), (f - 0.5f - scroll) * fw, (5 - s + 0.5f) * rowH, rr, cs.primary, cs.onPrimary, false)
+        // your own fingers: a barre is one long finger that stretches over the strings it covers
+        for (b in state.barres) capsule(b[0], b[1], b[2], cs.primary)
+        for ((s, f) in state.touched) {
+            val cx = (f - 0.5f - scroll) * fw
+            val cy = (5 - s + 0.5f) * rowH + (state.bendDy[s] ?: 0f)
+            if (state.barres.any { it[0] == f && (5 - s) in it[1]..it[2] }) {
+                if (cx > -rr * 2 && cx < size.width + rr * 2) noteText(tm, state.name(s, f), cx, cy, cs.onPrimary)
+            } else finger(tm, state.name(s, f), cx, cy, rr, cs.primary, cs.onPrimary, false)
+        }
     }
 }
 
@@ -439,7 +578,14 @@ fun FretRail(scroll: Float, onScroll: (Float) -> Unit, modifier: Modifier) {
         for (k in 1..TOTAL) {
             val t = tm.measure("$k", TextStyle(fontSize = 10.sp))
             val x = (k - 0.5f) / TOTAL * size.width
-            drawText(t, cs.onSurfaceVariant, Offset(x - t.size.width / 2f, (h - t.size.height) / 2f))
+            drawText(t, cs.onSurfaceVariant, Offset(x - t.size.width / 2f, h * 0.40f - t.size.height / 2f))
+            // fret markers, like the inlays on a real neck (double dot at 12)
+            val dot = cs.onSurfaceVariant.copy(alpha = 0.75f)
+            val dr = 2.2.dp.toPx(); val dyy = h * 0.80f
+            when (k) {
+                3, 5, 7, 9, 15, 17, 19, 21 -> drawCircle(dot, dr, Offset(x, dyy))
+                12 -> { drawCircle(dot, dr, Offset(x - 4.dp.toPx(), dyy)); drawCircle(dot, dr, Offset(x + 4.dp.toPx(), dyy)) }
+            }
         }
     }
 }
@@ -463,9 +609,13 @@ fun StringsPanel(state: GuitarState, modifier: Modifier) {
                             val speed = abs(c.position.y - c.previousPosition.y) / dt
                             val vel = (0.45f + speed * 0.25f).coerceIn(0.4f, 1f)
                             val step = if (row > prev) 1 else -1
+                            // low string -> high string is a down-stroke; the other way is an up-stroke.
+                            // They hit differently (see GuitarSynth.pluck) and the first strings hit ring a bit louder.
+                            val down = row < prev
+                            val gap = if (down) 10f else 7f
                             var r = prev + step
                             var j = 0
-                            while (true) { state.pluck(5 - r, vel, j * 9f); j++; if (r == row) break; r += step }
+                            while (true) { state.pluck(5 - r, vel * (1f - 0.04f * j), j * gap, down); j++; if (r == row) break; r += step }
                         }
                         lastRow[c.id] = row
                     } else lastRow.remove(c.id)
@@ -510,7 +660,7 @@ fun TuningSheet(state: GuitarState, onDismiss: () -> Unit) {
                 }
                 Switch(checked = state.autoFret, onCheckedChange = { state.autoFret = it })
             }
-            Text("Chords: tap a slot at the top to switch chords, long-press a slot to change or remove it, tap + to add one. Touch a string with a finger to override the chord on that string; drag one finger down across several strings to barre.",
+            Text("Chords: tap a slot at the top to switch chords, long-press a slot to change or remove it, tap + to add one. Touch a string with a finger to override the chord on that string (the note stays put until you lift). Swipe quickly across several strings to barre. With the speaker on, dragging slowly up or down bends the string instead.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
             Text("Tuning", style = MaterialTheme.typography.titleMedium)

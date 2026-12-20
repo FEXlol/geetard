@@ -28,7 +28,8 @@ class GuitarSynth {
     private val sr = 44100
     private val bank = SampleBank()
     /** how loud the (level-matched) recordings are relative to the synth path */
-    private val smpGain = 1.0f
+    private val smpGain = 0.95f
+    private val LAYER_TRIM = floatArrayOf(1.15f, 1.0f, 0.72f)     // evens out loudness between the recorded layers
 
     private class Cmd(val s: Int, val freq: Double, val vel: Float, var wait: Int,
                       val smp: ShortArray? = null, val step: Double = 1.0, val gain: Float = 0f)
@@ -37,16 +38,19 @@ class GuitarSynth {
     private class SmpPlayer {
         var d: ShortArray? = null
         var pos = 0.0; var step = 1.0; var gain = 0f
+        @Volatile var target = 1f              // pitch-bend rate set from the UI thread (1 = no bend)
+        var rate = 1f                          // glides towards target so a bend never "zippers"
         var fade = 0; var fadeLen = 1          // >0 while being faded out (string re-plucked)
-        fun start(data: ShortArray, st: Double, g: Float) { d = data; pos = 0.0; step = st; gain = g; fade = 0 }
-        fun copyFrom(o: SmpPlayer) { d = o.d; pos = o.pos; step = o.step; gain = o.gain }
+        fun start(data: ShortArray, st: Double, g: Float) { d = data; pos = 0.0; step = st; gain = g; fade = 0; rate = 1f; target = 1f }
+        fun copyFrom(o: SmpPlayer) { d = o.d; pos = o.pos; step = o.step * o.rate; gain = o.gain; rate = 1f; target = 1f }
         fun next(): Float {
             val a = d ?: return 0f
             val i = pos.toInt()
             if (i >= a.size - 1) { d = null; return 0f }
             val fr = (pos - i).toFloat()
             var y = (a[i] * (1f - fr) + a[i + 1] * fr) * (gain / 32768f)
-            pos += step
+            if (rate != target) rate += (target - rate) * 0.0015f
+            pos += step * rate
             if (fade > 0) { y *= fade.toFloat() / fadeLen; if (--fade == 0) d = null }
             return y
         }
@@ -137,6 +141,7 @@ class GuitarSynth {
             active = false                                   // silence any synthesized ring on this string
         }
         fun nextSample(): Float = cur.next() + old.next()
+        fun bend(semis: Float) { cur.target = 2f.pow(semis / 12f) }
         val l1 = Loop(); val l2 = Loop()
         var active = false
         var env = 0f; var age = 0
@@ -166,21 +171,37 @@ class GuitarSynth {
     /** Start decoding the bundled nylon recordings in the background (safe to call more than once). */
     fun loadSamples(ctx: Context) = bank.load(ctx)
 
+    /** Bend a ringing string by [semis] semitones (0 = back to normal). Only affects recorded samples. */
+    fun bend(string: Int, semis: Float) { voices[string].bend(semis) }
+
     /**
      * @param semis semitones above the standard-tuned open string (fret + tuning offset); picks the recording
      * @param cents fine-tune, applied as a playback-rate change
+     * @param down  true = down-stroke (low -> high string), false = up-stroke. A down-stroke is a fuller, harder
+     *              strike; an up-stroke is lighter and thinner. They use different recordings at the same strength.
      * Uses a real recording when one is ready, otherwise the synthesized string at [freq].
      */
-    fun pluck(string: Int, freq: Double, vel: Float, delayMs: Float = 0f, semis: Int = 0, cents: Float = 0f) {
+    fun pluck(string: Int, freq: Double, vel: Float, delayMs: Float = 0f, semis: Int = 0, cents: Float = 0f,
+              down: Boolean = true) {
         val wait = (delayMs * sr / 1000f).toInt()
-        val layer = if (vel < 0.62f) 0 else 1
         val k = semis.coerceIn(0, SampleBank.maxFret(string))
-        val data = bank.get(layer, string, k) ?: bank.get(1 - layer, string, k)
+        // recorded layers: 0 = finger (dark/soft), 1 = medium pick, 2 = hard pick (bright)
+        val want = if (down) { if (vel < 0.30f) 0 else if (vel < 0.72f) 1 else 2 }
+                   else      { if (vel < 0.60f) 0 else if (vel < 0.95f) 1 else 2 }
+        var layer = want
+        var data = bank.get(layer, string, k)
+        if (data == null) {                                       // not decoded yet: nearest layer that is
+            for (alt in intArrayOf(want - 1, want + 1, want - 2, want + 2)) {
+                if (alt !in 0 until SampleBank.LAYERS) continue
+                data = bank.get(alt, string, k); if (data != null) { layer = alt; break }
+            }
+        }
         if (data == null) { queue.add(Cmd(string, freq, vel, wait)); return }
-        val usedLayer = if (bank.get(layer, string, k) != null) layer else 1 - layer
-        val g = if (usedLayer == 0) 0.6f + 0.6f * (vel / 0.62f).coerceIn(0f, 1f)
-                else 0.8f + 0.4f * ((vel - 0.62f) / 0.38f).coerceIn(0f, 1f)
-        val shift = (semis - k) + cents / 100.0               // semitones away from the recorded pitch
+        // no two plucks are identical: tiny random level and pitch differences
+        val vary = 0.95f + 0.10f * Random.nextFloat()
+        val microCents = (Random.nextFloat() - 0.5f) * 3f
+        val g = (0.7f + 0.5f * vel) * (if (down) 1f else 0.93f) * LAYER_TRIM[layer] * vary
+        val shift = (semis - k) + (cents + microCents) / 100.0   // semitones away from the recorded pitch
         val step = 2.0.pow(shift / 12.0) * SampleBank.RATE / sr
         queue.add(Cmd(string, freq, vel, wait, data, step, g * smpGain))
     }
@@ -206,6 +227,7 @@ class GuitarSynth {
                 .setBufferSizeInBytes(max(minBuf, 512 * 4))
                 .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
                 .build()
+            try { track.bufferSizeInFrames = 4 * 128 } catch (_: Throwable) {}   // ~12 ms: notes sound as soon as you touch
             track.play()
             // classical-guitar body modes: air resonance, top plate, and a few higher plate modes
             val modes = arrayOf(
@@ -215,7 +237,7 @@ class GuitarSynth {
             val gains = floatArrayOf(0.3f, 0.35f, 0.3f, 0.25f, 0.2f, 0.15f, 0.1f)
             var lpState = 0f
             val pending = ArrayList<Cmd>()
-            val out = FloatArray(256)
+            val out = FloatArray(128)
             while (running) {
                 while (true) {
                     val c = queue.poll() ?: break

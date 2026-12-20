@@ -53,7 +53,12 @@ class SampleBank {
                 }
                 // open position and the first frets are used most, so decode those first
                 entries.sortWith(compareBy({ it.fret }, { it.layer }, { it.string }))
-                val pool = Executors.newFixedThreadPool(3)
+                val pool = Executors.newFixedThreadPool(2) { r ->      // decode quietly in the background; never compete with the audio thread
+                    Thread {
+                        try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) } catch (_: Throwable) {}
+                        r.run()
+                    }
+                }
                 for (e in entries) pool.execute {
                     val pcm = decodeOgg(e.bytes)
                     if (pcm != null && e.string < STRINGS && e.fret < FRETS && e.layer < LAYERS) {

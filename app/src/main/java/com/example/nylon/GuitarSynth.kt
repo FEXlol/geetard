@@ -28,8 +28,8 @@ class GuitarSynth {
     private val sr = 44100
     private val bank = SampleBank()
     /** how loud the (level-matched) recordings are relative to the synth path */
-    private val smpGain = 0.95f
-    private val LAYER_TRIM = floatArrayOf(1.15f, 1.0f, 0.72f)     // evens out loudness between the recorded layers
+    private val smpGain = 0.75f
+    private val LAYER_TRIM = floatArrayOf(1.1f, 0.9f, 0.55f)     // evens out loudness between the recorded layers
 
     private class Cmd(val s: Int, val freq: Double, val vel: Float, var wait: Int,
                       val smp: ShortArray? = null, val step: Double = 1.0, val gain: Float = 0f)
@@ -215,6 +215,7 @@ class GuitarSynth {
         if (running) return
         running = true
         thread = Thread {
+            try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO) } catch (_: Throwable) {}
             val minBuf = AudioTrack.getMinBufferSize(sr, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT)
             val track = AudioTrack.Builder()
                 .setAudioAttributes(AudioAttributes.Builder()
@@ -227,7 +228,6 @@ class GuitarSynth {
                 .setBufferSizeInBytes(max(minBuf, 512 * 4))
                 .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
                 .build()
-            try { track.bufferSizeInFrames = 4 * 128 } catch (_: Throwable) {}   // ~12 ms: notes sound as soon as you touch
             track.play()
             // classical-guitar body modes: air resonance, top plate, and a few higher plate modes
             val modes = arrayOf(
@@ -237,7 +237,7 @@ class GuitarSynth {
             val gains = floatArrayOf(0.3f, 0.35f, 0.3f, 0.25f, 0.2f, 0.15f, 0.1f)
             var lpState = 0f
             val pending = ArrayList<Cmd>()
-            val out = FloatArray(128)
+            val out = FloatArray(256)
             while (running) {
                 while (true) {
                     val c = queue.poll() ?: break

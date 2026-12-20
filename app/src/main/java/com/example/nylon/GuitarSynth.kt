@@ -215,7 +215,7 @@ class GuitarSynth {
         val wait = (delayMs * sr / 1000f).toInt()
         val k = semis.coerceIn(0, SampleBank.maxFret(string))
         // recorded layers: 0 = finger (dark/soft), 1 = medium pick, 2 = hard pick (bright)
-        val want = if (mute) 1                                    // muted notes: the light-pick recording (keeps the natural attack)
+        val want = if (mute) (if (freq > 250.0) 0 else 1)       // muted: light-pick recording; treble notes use the darker finger one
                    else if (down) { if (vel < 0.30f) 0 else if (vel < 0.72f) 1 else 2 }
                    else           { if (vel < 0.60f) 0 else if (vel < 0.95f) 1 else 2 }
         var layer = want
@@ -276,14 +276,16 @@ class GuitarSynth {
                 v.scratch(0.30f * c.vel, 0.75f, (0.025 * sr).toInt())
             }
             1 -> {
-                // muted string: the real note, but the hand damps it the way it really does: the attack is left alone,
-                // then the highs die first (the dulling closes over ~40 ms) and the whole note stops within ~60 ms
+                // muted string: the real note, damped the way a hand does it: attack left alone, then the highs die
+                // first and the note stops within ~40-60 ms. Treble notes are naturally brighter, so they start
+                // duller, close faster and stop sooner (t = 0 for bass, 1 for the top of the neck).
                 if (c.smp != null) {
+                    val t = ((c.freq - 150.0) / 450.0).coerceIn(0.0, 1.0)
                     v.playSample(c.smp, c.step, c.gain * 1.2f)
-                    v.cur.dec = exp(-1.0 / (0.06 * sr)).toFloat()
-                    v.cur.lpCoef = 0.85f
-                    v.cur.lpTarget = lowpassFor(c.freq, 4.0, 600.0, 2500.0)
-                    v.cur.lpSlew = 0.0007f
+                    v.cur.dec = exp(-1.0 / ((0.06 - 0.025 * t) * sr)).toFloat()
+                    v.cur.lpCoef = lowpassFor(6000.0 - 3800.0 * t, 1.0, 0.0, 1e9)
+                    v.cur.lpTarget = lowpassFor(c.freq, 4.0, 600.0, 1400.0)
+                    v.cur.lpSlew = (0.0007 + 0.0006 * t).toFloat()
                 } else v.damp()
             }
             else -> if (c.smp != null) v.playSample(c.smp, c.step, c.gain) else v.pluck(sr, c.freq, c.vel)

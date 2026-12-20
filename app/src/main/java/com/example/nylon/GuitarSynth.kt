@@ -43,7 +43,8 @@ class GuitarSynth {
         @Volatile var target = 1f              // pitch-bend rate set from the UI thread (1 = no bend)
         var rate = 1f                          // glides towards target so a bend never "zippers"
         var fade = 0; var fadeLen = 1          // >0 while being faded out (string re-plucked)
-        fun start(data: ShortArray, st: Double, g: Float) { d = data; pos = 0.0; step = st; gain = g; fade = 0; rate = 1f; target = 1f }
+        var lpCoef = 1f; var lpState = 0f      // < 1 = dulls the sound (used for palm-muted notes)
+        fun start(data: ShortArray, st: Double, g: Float) { d = data; pos = 0.0; step = st; gain = g; fade = 0; rate = 1f; target = 1f; lpCoef = 1f; lpState = 0f }
         fun copyFrom(o: SmpPlayer) { d = o.d; pos = o.pos; step = o.step * o.rate; gain = o.gain; rate = 1f; target = 1f }
         fun next(): Float {
             val a = d ?: return 0f
@@ -54,6 +55,7 @@ class GuitarSynth {
             if (rate != target) rate += (target - rate) * 0.0015f
             pos += step * rate
             if (fade > 0) { y *= fade.toFloat() / fadeLen; if (--fade == 0) d = null }
+            if (lpCoef < 1f) { lpState += lpCoef * (y - lpState); y = lpState }
             return y
         }
     }
@@ -228,11 +230,20 @@ class GuitarSynth {
         queue.add(Cmd(string, freq, vel, wait, data, step, g * smpGain, if (mute) 1 else 0))
     }
 
-    /** slap: the flat of the hand hits all the strings: a dead "chk" on every string plus a thump from the body */
-    fun slap(vel: Float) {
-        queue.add(Cmd(0, 0.0, vel, 0, kind = 4))
-        for (i in 0..5) queue.add(Cmd(i, 0.0, vel, (i * 0.7f * sr / 1000f).toInt(), kind = 2))
+    /** slap: one string of the slap. Uses the real recording of the note being fretted (hardest layer),
+     *  cut short and dulled like the flat of a hand hitting the strings. */
+    fun slapNote(string: Int, semis: Int, cents: Float, vel: Float, delayMs: Float = 0f) {
+        val wait = (delayMs * sr / 1000f).toInt()
+        val k = semis.coerceIn(0, SampleBank.maxFret(string))
+        var data: ShortArray? = null; var layer = 2
+        for (alt in intArrayOf(2, 1, 0)) { data = bank.get(alt, string, k); if (data != null) { layer = alt; break } }
+        if (data == null) { queue.add(Cmd(string, 0.0, vel, wait, kind = 2)); return }
+        val step = 2.0.pow(((semis - k) + cents / 100.0) / 12.0) * SampleBank.RATE / sr
+        queue.add(Cmd(string, 0.0, vel, wait, data, step, (0.9f + 0.4f * vel) * LAYER_TRIM[layer] * smpGain, 2))
     }
+
+    /** the low "thump" of the hand hitting the body, adds to a slap */
+    fun thump(vel: Float) { queue.add(Cmd(0, 0.0, vel, 0, kind = 4)) }
 
     /** stop every string ringing (hand resting on the strings) */
     fun damp() { for (i in 0..5) queue.add(Cmd(i, 0.0, 0f, 0, kind = 3)) }
@@ -244,15 +255,21 @@ class GuitarSynth {
         val v = voices[c.s]
         when (c.kind) {
             3 -> v.damp()
-            4 -> { thumpAmp = 0.55f * c.vel; thumpPhase = 0.0 }
-            2 -> { v.damp(); v.scratch(0.35f * c.vel, 0.5f, (0.07 * sr).toInt()) }
-            1 -> {
-                // muted: a very short, quiet hint of the note plus a rubbing noise. Low strings = duller noise.
+            4 -> { thumpAmp = 0.3f * c.vel; thumpPhase = 0.0 }
+            2 -> {
+                // slap: the real note, hard and short, dulled, with just a hint of hand noise
                 if (c.smp != null) {
-                    v.playSample(c.smp, c.step, c.gain * 0.4f)
-                    v.cur.fadeLen = 1800; v.cur.fade = 1800
+                    v.playSample(c.smp, c.step, c.gain)
+                    v.cur.fadeLen = 2600; v.cur.fade = 2600; v.cur.lpCoef = 0.7f
                 } else v.damp()
-                v.scratch(0.30f * c.vel, 0.10f + 0.08f * c.s, (0.06 * sr).toInt())
+                v.scratch(0.10f * c.vel, 0.5f, (0.035 * sr).toInt())
+            }
+            1 -> {
+                // muted (palm mute): the real note, quickly choked and dulled so only a short "thunk" of it is left
+                if (c.smp != null) {
+                    v.playSample(c.smp, c.step, c.gain * 0.9f)
+                    v.cur.fadeLen = 4000; v.cur.fade = 4000; v.cur.lpCoef = 0.22f
+                } else v.damp()
             }
             else -> if (c.smp != null) v.playSample(c.smp, c.step, c.gain) else v.pluck(sr, c.freq, c.vel)
         }

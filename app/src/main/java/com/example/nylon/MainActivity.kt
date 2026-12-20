@@ -208,11 +208,18 @@ class GuitarState(private val synth: GuitarSynth, initialSlots: List<Pair<Int, I
         val now = System.nanoTime() + (delayMs * 1e6f).toLong()
         stamps[s] = now; amps[s] = if (muteOn) vel * 0.25f else vel; lastAny = now
     }
+    /** slap the strings: the notes that are actually fretted right now (chord or your fingers), low string to high */
     fun slap(vel: Float = 0.9f) {
-        synth.slap(vel)
-        val now = System.nanoTime()
-        for (i in 0..5) { stamps[i] = now; amps[i] = vel * 0.3f }
-        lastAny = now
+        var j = 0
+        for (s in 0..5) {
+            val f = effective(s)
+            if (f < 0) continue                                   // muted in the chord shape
+            synth.slapNote(s, offsets[s] + f, cents, vel, j * 3f)
+            val now = System.nanoTime() + (j * 3e6f).toLong()
+            stamps[s] = now; amps[s] = vel * 0.4f; lastAny = now
+            j++
+        }
+        synth.thump(vel)
     }
     fun setMute(on: Boolean) { muteOn = on; if (on) synth.damp() }
     fun pluck(s: Int, vel: Float, delayMs: Float = 0f, down: Boolean? = null) {
@@ -480,7 +487,7 @@ private fun DrawScope.finger(tm: TextMeasurer, text: String, cx: Float, cy: Floa
 }
 
 /** one finger on the fretboard */
-private class Touch(val row0: Int, val fret: Int, val downX: Float, val downY: Float) {
+private class Touch(val row0: Int, val fret: Int, var downX: Float, var downY: Float, val downT: Long) {
     var row1 = row0            // the other end of a barre
     var mode = 0               // 0 = just pressed, 1 = barre (Barre button on + drag across strings), 2 = bend (any drag)
 }
@@ -503,7 +510,8 @@ fun Fretboard(state: GuitarState, modifier: Modifier) {
                 val ev = awaitPointerEvent()
                 val w = size.width.toFloat(); val h = size.height.toFloat()
                 val fw = w / VISIBLE; val rowH = h / 6f
-                val slop = 8.dp.toPx()                            // small wobble while placing a finger is ignored
+                val slop = 8.dp.toPx()                            // barre drag threshold
+                val bendSlop = 18.dp.toPx()                       // a bend needs a real, deliberate drag
                 fun rowAt(y: Float) = (y / h * 6).toInt().coerceIn(0, 5)
                 for (c in ev.changes) {
                     if (c.pressed) {
@@ -512,14 +520,19 @@ fun Fretboard(state: GuitarState, modifier: Modifier) {
                             // the note under the finger is fixed from now until it lifts
                             val row = rowAt(c.position.y)
                             val fret = ((c.position.x / fw + scrollNow).toInt() + 1).coerceIn(1, TOTAL)
-                            touches[c.id] = Touch(row, fret, c.position.x, c.position.y)
+                            touches[c.id] = Touch(row, fret, c.position.x, c.position.y, c.uptimeMillis)
                             if (state.soundOnTouch) state.playAt(5 - row, fret, 0.7f)
                         } else {
+                            // while a finger is still settling onto the fret (first 0.2 s) any wobble is ignored,
+                            // so placing chord fingers never bends a string by accident
+                            if (t.mode == 0 && !state.barreMode && c.uptimeMillis - t.downT < 200L) {
+                                t.downX = c.position.x; t.downY = c.position.y
+                            }
                             val dy = c.position.y - t.downY
                             val dx = c.position.x - t.downX
                             if (t.mode == 0) {
                                 if (state.barreMode) { if (abs(dy) > slop) t.mode = 1 }   // Barre button on: drag across strings = barre
-                                else if (hypot(dx, dy) > slop) t.mode = 2                 // otherwise any drag bends, straight away
+                                else if (hypot(dx, dy) > bendSlop) t.mode = 2             // otherwise a deliberate drag bends
                             }
                             if (t.mode == 1) {
                                 val row = rowAt(c.position.y)
@@ -534,7 +547,7 @@ fun Fretboard(state: GuitarState, modifier: Modifier) {
                                 }
                             } else if (t.mode == 2) {
                                 // bend grows from nothing the further you drag (up/down/sideways), up to the limit
-                                val amt = (hypot(dx, dy) - slop).coerceIn(0f, rowH * MAX_BEND_ROWS)
+                                val amt = (hypot(dx, dy) - bendSlop).coerceIn(0f, rowH * MAX_BEND_ROWS)
                                 val shown = if (dy >= 0f) amt else -amt
                                 state.setBend(5 - t.row0, shown, amt / (rowH * MAX_BEND_ROWS) * 2f)
                             }
@@ -727,7 +740,7 @@ fun TuningSheet(state: GuitarState, onDismiss: () -> Unit) {
                 }
                 Switch(checked = state.autoFret, onCheckedChange = { state.autoFret = it })
             }
-            Text("Chords: tap a slot at the top to switch chords, long-press a slot to change or remove it, tap + to add one. Touch a string with a finger to override the chord on that string (the note stays put until you lift). Turn on Barre (under the strings), then drag across several strings to barre. With Barre off, dragging a held finger bends the string. Mute makes strums come out as dead, rubbing sounds; Slap hits all the strings with the flat of your hand. Playing the same note repeatedly alternates down and up strokes.",
+            Text("Chords: tap a slot at the top to switch chords, long-press a slot to change or remove it, tap + to add one. Touch a string with a finger to override the chord on that string (the note stays put until you lift). Turn on Barre (under the strings), then drag across several strings to barre. With Barre off, dragging a held finger bends the string. Mute chokes the notes you are fretting into short, dull palm-muted ones; Slap hits the fretted notes hard and short with a thump. Playing the same note repeatedly alternates down and up strokes.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
             Text("Tuning", style = MaterialTheme.typography.titleMedium)

@@ -348,7 +348,7 @@ fun GuitarApp(state: GuitarState) {
     Surface(Modifier.fillMaxSize(), color = cs.surface) {
         Column(
             Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout)
-                .padding(horizontal = 12.dp, vertical = 6.dp)
+                .padding(horizontal = 24.dp, vertical = 14.dp)           // keeps the buttons clear of rounded screen corners
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -829,8 +829,6 @@ fun TuningSheet(state: GuitarState, onDismiss: () -> Unit) {
                 }
                 Switch(checked = state.autoFret, onCheckedChange = { state.autoFret = it })
             }
-            Text("Chords: tap a slot at the top to switch chords, long-press a slot to change or remove it, tap + to add one. Touch a string with a finger to override the chord on that string (the note stays put until you lift). Turn on Barre (under the strings), then drag across several strings to barre. With Barre off, dragging a held finger up or down bends the string; with sound on press, dragging along the neck slides through the notes. Drag the capo bar along the neck to move it (drag it off the nut to remove it). Mute chokes the notes you are fretting into short, dull palm-muted ones; Slap hits the fretted notes hard and short with a thump. Playing the same note repeatedly alternates down and up strokes.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
             Text("Tuning", style = MaterialTheme.typography.titleMedium)
             Text("Tune whole guitar to (low string note)", style = MaterialTheme.typography.labelLarge)

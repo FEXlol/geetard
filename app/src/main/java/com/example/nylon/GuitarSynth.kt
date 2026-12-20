@@ -248,9 +248,12 @@ class GuitarSynth {
         val wait = (delayMs * sr / 1000f).toInt()
         val k = semis.coerceIn(0, SampleBank.maxFret(string))
         // recorded layers: 0 = finger (dark/soft), 1 = medium pick, 2 = hard pick (bright)
+        // a down-stroke and an up-stroke of the same strength are clearly different recordings: the up-stroke
+        // is the next layer down (lighter, darker), so tapping a string over and over audibly alternates
+        val downLayer = if (vel < 0.30f) 0 else if (vel < 0.72f) 1 else 2
         val want = if (mute) (if (freq > 250.0) 0 else 1)       // muted: light-pick recording; treble notes use the darker finger one
-                   else if (down) { if (vel < 0.30f) 0 else if (vel < 0.72f) 1 else 2 }
-                   else           { if (vel < 0.60f) 0 else if (vel < 0.95f) 1 else 2 }
+                   else if (down) downLayer
+                   else max(0, downLayer - 1)
         var layer = want
         var data = bank.get(layer, string, k)
         if (data == null) {                                       // not decoded yet: nearest layer that is
@@ -263,7 +266,7 @@ class GuitarSynth {
         // no two plucks are identical: tiny random level and pitch differences
         val vary = 0.95f + 0.10f * Random.nextFloat()
         val microCents = (Random.nextFloat() - 0.5f) * 3f
-        val g = (0.7f + 0.5f * vel) * (if (down) 1f else 0.93f) * LAYER_TRIM[layer] * vary
+        val g = (0.7f + 0.5f * vel) * (if (down) 1f else 0.9f) * LAYER_TRIM[layer] * vary
         val shift = (semis - k) + (cents + microCents) / 100.0   // semitones away from the recorded pitch
         val step = 2.0.pow(shift / 12.0) * SampleBank.RATE / sr
         queue.add(Cmd(string, freq, vel, wait, data, step, g * smpGain, if (mute) 1 else 0))

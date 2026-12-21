@@ -370,21 +370,17 @@ fun GuitarApp(state: GuitarState) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(state.chordName(), Modifier.width(64.dp), style = MaterialTheme.typography.titleLarge, color = cs.primary)
-                Box(Modifier.weight(1f)) {
-                  // Keep chord labels at 16sp; let the row scroll instead of squeezing them.
+                BoxWithConstraints(Modifier.weight(1f)) {
+                  // all chord buttons share one width: full size up to 6, then they squeeze together to fit
+                  // (down to 34dp, past that the row scrolls). Text shrinks with them.
                   val n = state.slots.size
                   val gapV = if (n > 4) 4f else 8f
-                  val chordLabels = state.slots.map { (r, q) ->
-                      NOTES[r] + (if (q == 0) "" else ChordFinder.QUALITIES[q].first)
-                  }
-                  val chordTextStyle = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp)
-                  val textMeasurer = rememberTextMeasurer()
-                  val slotW = with(LocalDensity.current) {
-                      (chordLabels.maxOfOrNull { label ->
-                          textMeasurer.measure(label, style = chordTextStyle, maxLines = 1, softWrap = false)
-                              .size.width.toDp()
-                      } ?: 0.dp) + 16.dp
-                  }.coerceAtLeast(44.dp)
+                  val plusV = if (n < MAX_SLOTS) 44f + gapV else 0f
+                  val sixV = (maxWidth.value - 8f * 5) / 6f
+                  val fitV = if (n == 0) sixV else (maxWidth.value - plusV - gapV * (n - 1)) / n
+                  val slotWv = fitV.coerceIn(minOf(34f, sixV), sixV)
+                  val slotW = slotWv.dp
+                  val chordFont = (16f * slotWv / 78f).coerceIn(9f, 16f).sp
                   Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
                       horizontalArrangement = Arrangement.spacedBy(gapV.dp)) {
                     state.slots.forEachIndexed { i, (r, q) ->
@@ -399,8 +395,8 @@ fun GuitarApp(state: GuitarState) {
                                     onLongClick = { state.requestSelect(i, scope); editing = i; state.haptics?.longPress() }),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(chordLabels[i],
-                                style = chordTextStyle, maxLines = 1, softWrap = false,
+                            Text(NOTES[r] + (if (q == 0) "" else ChordFinder.QUALITIES[q].first),
+                                style = MaterialTheme.typography.titleMedium, fontSize = chordFont, maxLines = 1, softWrap = false,
                                 color = if (on) cs.onPrimary else cs.onSecondaryContainer)
                         }
                     }

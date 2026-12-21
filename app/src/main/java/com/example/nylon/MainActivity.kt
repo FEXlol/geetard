@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerId
@@ -121,7 +122,7 @@ class GuitarState(private val synth: GuitarSynth, initialSlots: List<Pair<Int, I
     var soundOnTouch by mutableStateOf(false)
     var capo by mutableIntStateOf(0)                          // capo fret (0 = none): every string's "open" note is at this fret
     var haptics: Haptics? = null                              // set by the activity
-    var barreMode by mutableStateOf(false)                    // barre button: dragging across strings makes a barre (otherwise a drag bends)
+    var barreMode by mutableStateOf(false)                    // barre button: a vertical drag makes a barre (one at a time); sideways then vertical bends
     var muteSlapOnEdge by mutableStateOf(false)               // Mute and Slap live beside the camera cutout instead of under the strings
     var muteOn by mutableStateOf(false)                       // mute button: strums/plucks come out as dead, rubbing sounds
     private val lastDown = BooleanArray(6)                    // direction of each string's last stroke, so repeats alternate down/up
@@ -328,15 +329,28 @@ fun NylonTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = scheme, content = content)
 }
 
+/** How far the wood's colour leans towards the theme: 0 = only harmonized, 1 = entirely the theme's hue. */
+private const val WOOD_TINT = 0.55f
+
 /**
- * The wood of the fretboard and bridge. It is a fixed colour, so it is harmonized with the theme the way Material 3
- * asks for custom colours (MaterialColors.harmonize): its hue is nudged, by at most 15 degrees, towards the dynamic
- * primary colour. It stays recognisably wood but belongs to whatever palette the wallpaper produces.
+ * The wood of the fretboard and bridge: a fixed brown, harmonized with the theme (MaterialColors.harmonize), then
+ * tinted towards the primary colour's hue. The tint keeps the brown's lightness (Oklab L), so the board stays dark
+ * and the strings keep their contrast. A grey theme gives a more neutral wood.
  */
 @Composable
 private fun woodColor(): Color {
     val primary = MaterialTheme.colorScheme.primary
-    return remember(primary) { Color(MaterialColors.harmonize(0xFF2E1D14.toInt(), primary.toArgb())) }
+    return remember(primary) {
+        val wood = Color(MaterialColors.harmonize(0xFF2E1D14.toInt(), primary.toArgb())).convert(ColorSpaces.Oklab)
+        val theme = primary.convert(ColorSpaces.Oklab)            // in Oklab: red = L, green = a, blue = b
+        val themeChroma = hypot(theme.green, theme.blue)
+        // the theme's hue, a touch stronger than plain wood but never loud (and no stronger than the theme itself)
+        val chroma = minOf(hypot(wood.green, wood.blue) * 1.6f, 0.045f, themeChroma)
+        val k = if (themeChroma > 0f) chroma / themeChroma else 0f
+        val a = wood.green + (theme.green * k - wood.green) * WOOD_TINT
+        val b = wood.blue + (theme.blue * k - wood.blue) * WOOD_TINT
+        Color(wood.red, a, b, 1f, ColorSpaces.Oklab).convert(ColorSpaces.Srgb)
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -674,7 +688,8 @@ private fun DrawScope.finger(tm: TextMeasurer, text: String, cx: Float, cy: Floa
 private class Touch(val row0: Int, var fret: Int, val downX: Float, val downY: Float) {
     var bendStep = 0; var atLimit = false; var bendFrac = 0f   // for the bend haptics
     var row1 = row0            // the other end of a barre
-    var mode = 0               // 0 = just pressed, 1 = barre (Barre button on + drag across strings), 2 = bend (any drag)
+    var bendFromY: Float? = null   // Barre on: set once you've swiped sideways; the bend is measured up/down from here
+    var mode = 0               // 0 = just pressed, 1 = barre, 2 = bend
 }
 
 private fun DrawScope.noteText(tm: TextMeasurer, text: String, cx: Float, cy: Float, color: Color) {
@@ -703,6 +718,8 @@ fun Fretboard(state: GuitarState, modifier: Modifier) {
                 fun cellAt(x: Float) = (floor(fretAtX(x)).toInt() + 1).coerceIn(1, TOTAL)
                 val slop = 8.dp.toPx()                            // barre drag threshold
                 val bendSlop = 100.dp.toPx()                      // a bend needs a very big, deliberate drag
+                val armSlop = 24.dp.toPx()                        // Barre on: this far sideways readies a bend ...
+                val armedSlop = 16.dp.toPx()                      // ... and then this far up/down starts it
                 fun rowAt(y: Float) = (y / h * 6).toInt().coerceIn(0, 5)
                 for (c in ev.changes) {
                     if (c.pressed) {
@@ -736,10 +753,21 @@ fun Fretboard(state: GuitarState, modifier: Modifier) {
                                     for (r in min(t.row0, t.row1)..max(t.row0, t.row1)) state.slideTo(5 - r, nf)
                                 }
                             }
-                            val pull = if (slide) abs(dy) else hypot(dx, dy)     // while sliding, only an up/down pull bends
-                            if (t.mode == 0) {
-                                if (state.barreMode) { if (abs(dy) > slop) { t.mode = 1; state.haptics?.barreForm() } }   // Barre button on: drag across strings = barre
-                                else if (pull > bendSlop) { t.mode = 2; state.haptics?.bendGrab(5 - t.row0) }                // otherwise a deliberate drag bends
+                            // only one barre at a time: while another finger holds one, this finger is an ordinary finger
+                            val barreHeld = touches.values.any { it !== t && it.row0 != it.row1 }
+                            if (t.mode == 1 && barreHeld) t.mode = 0
+                            var pull = if (slide) abs(dy) else hypot(dx, dy)     // while sliding, only an up/down pull bends
+                            if (t.mode == 0 && t.bendFromY == null && state.barreMode && !barreHeld) {
+                                // the first direction decides: up/down = barre, left/right = get ready to bend
+                                if (abs(dy) > slop && abs(dy) >= abs(dx)) { t.mode = 1; state.haptics?.barreForm() }
+                                else if (abs(dx) > armSlop && abs(dx) > abs(dy)) t.bendFromY = c.position.y
+                            }
+                            val fromY = t.bendFromY
+                            if (fromY != null) pull = abs(c.position.y - fromY)
+                            val startAt = if (fromY != null) armedSlop else bendSlop
+                            // bend: after a sideways swipe, or by a big drag when Barre is off or a barre is already held
+                            if (t.mode == 0 && (fromY != null || !state.barreMode || barreHeld) && pull > startAt) {
+                                t.mode = 2; state.haptics?.bendGrab(5 - t.row0)
                             }
                             if (t.mode == 1) {
                                 val row = rowAt(c.position.y)
@@ -755,9 +783,9 @@ fun Fretboard(state: GuitarState, modifier: Modifier) {
                                     }
                                 }
                             } else if (t.mode == 2) {
-                                // bend grows from nothing the further you drag (up/down/sideways), up to the limit
-                                val amt = (pull - bendSlop).coerceIn(0f, rowH * MAX_BEND_ROWS)
-                                val shown = if (dy >= 0f) amt else -amt
+                                // bend grows from nothing the further you drag, up to the limit
+                                val amt = (pull - startAt).coerceIn(0f, rowH * MAX_BEND_ROWS)
+                                val shown = if (c.position.y >= (fromY ?: t.downY)) amt else -amt
                                 val frac = amt / (rowH * MAX_BEND_ROWS)
                                 state.setBend(5 - t.row0, shown, frac * 2f)
                                 // tension ticks every eighth of the way (up and down), one firm stop at the limit

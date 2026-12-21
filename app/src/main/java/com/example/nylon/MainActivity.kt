@@ -464,6 +464,7 @@ fun EdgeButtons(state: GuitarState) {
     val density = LocalDensity.current
     val leftPx = WindowInsets.displayCutout.getLeft(density, androidx.compose.ui.unit.LayoutDirection.Ltr)
     var notch by remember { mutableStateOf<android.graphics.Rect?>(null) }
+    var slapPressed by remember { mutableStateOf(false) }
     LaunchedEffect(view, leftPx) {
         var tries = 0
         while (tries < 25) {
@@ -491,18 +492,37 @@ fun EdgeButtons(state: GuitarState) {
         StripButton("Mute", state.muteOn, Modifier.offset(4.dp, nTop - gap - bh).size(w, bh),
             Modifier.clickable(role = Role.Switch) { state.toggleMute() }, vertical = true)
         StripButton("Slap", false, Modifier.offset(4.dp, nBot + gap).size(w, bh),
-            Modifier.pointerInput(Unit) { detectTapGestures(onPress = { state.hitSlap() }) }, vertical = true)
+            Modifier.pointerInput(Unit) {
+                detectTapGestures(onPress = {
+                    slapPressed = true
+                    try {
+                        state.hitSlap()
+                        awaitRelease()
+                    } finally {
+                        slapPressed = false
+                    }
+                })
+            }, vertical = true, pressed = slapPressed)
     }
 }
 
 @Composable
-private fun StripButton(text: String, on: Boolean, modifier: Modifier, gesture: Modifier, vertical: Boolean = false) {
+private fun StripButton(
+    text: String,
+    on: Boolean,
+    modifier: Modifier,
+    gesture: Modifier,
+    vertical: Boolean = false,
+    pressed: Boolean = false
+) {
     val cs = MaterialTheme.colorScheme
-    Box(modifier.clip(RoundedCornerShape(18.dp)).background(if (on) cs.primary else cs.secondaryContainer).then(gesture),
+    val selected = on || pressed
+    Box(modifier.clip(RoundedCornerShape(if (selected) 14.dp else 22.dp))
+        .background(if (selected) cs.primary else cs.secondaryContainer).then(gesture),
         contentAlignment = Alignment.Center) {
         Text(text, if (vertical) Modifier.wrapContentSize(unbounded = true).rotate(-90f) else Modifier,
             style = MaterialTheme.typography.labelLarge, fontSize = 12.sp, maxLines = 1, softWrap = false,
-            color = if (on) cs.onPrimary else cs.onSecondaryContainer)
+            color = if (selected) cs.onPrimary else cs.onSecondaryContainer)
     }
 }
 
@@ -510,6 +530,7 @@ private fun StripButton(text: String, on: Boolean, modifier: Modifier, gesture: 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ControlStrip(state: GuitarState, modifier: Modifier) {
+    var slapPressed by remember { mutableStateOf(false) }
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         StripButton("Barre", state.barreMode, Modifier.weight(1f).fillMaxHeight(),
             Modifier.clickable(role = Role.Switch) { state.barreMode = !state.barreMode; state.haptics?.toggle(state.barreMode) })
@@ -517,7 +538,17 @@ fun ControlStrip(state: GuitarState, modifier: Modifier) {
             StripButton("Mute", state.muteOn, Modifier.weight(1f).fillMaxHeight(),
                 Modifier.clickable(role = Role.Switch) { state.toggleMute() })
             StripButton("Slap", false, Modifier.weight(1f).fillMaxHeight(),
-                Modifier.pointerInput(Unit) { detectTapGestures(onPress = { state.hitSlap() }) })
+                Modifier.pointerInput(Unit) {
+                    detectTapGestures(onPress = {
+                        slapPressed = true
+                        try {
+                            state.hitSlap()
+                            awaitRelease()
+                        } finally {
+                            slapPressed = false
+                        }
+                    })
+                }, pressed = slapPressed)
         }
         // tap = put the capo on (at the first fret you can see) or take it off; drag the bar on the neck to move it
         StripButton("Capo", state.capo > 0, Modifier.weight(1f).fillMaxHeight(),

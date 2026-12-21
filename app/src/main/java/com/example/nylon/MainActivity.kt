@@ -384,7 +384,11 @@ fun GuitarApp(state: GuitarState) {
                               .size.width.toDp()
                       } ?: 0.dp) + 16.dp
                   }.coerceAtLeast(78.dp)
-                  Row(Modifier.horizontalScroll(rememberScrollState()).padding(end = 4.dp),
+                  val chordScrollState = rememberScrollState()
+                  LaunchedEffect(n, chordScrollState.maxValue) {
+                      if (n >= 7) chordScrollState.animateScrollTo(chordScrollState.maxValue)
+                  }
+                  Row(Modifier.horizontalScroll(chordScrollState).padding(end = 4.dp),
                       verticalAlignment = Alignment.CenterVertically,
                       horizontalArrangement = Arrangement.spacedBy(gapV.dp)) {
                     state.slots.forEachIndexed { i, (r, q) ->

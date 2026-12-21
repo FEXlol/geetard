@@ -16,7 +16,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -374,7 +373,7 @@ fun GuitarApp(state: GuitarState) {
                   // all chord buttons share one width: full size up to 6, then they squeeze together to fit
                   // (down to 34dp, past that the row scrolls). Text shrinks with them.
                   val n = state.slots.size
-                  val gapV = if (n > 4) 4f else 8f
+                  val gapV = if (n > 8) 4f else 8f
                   val plusV = if (n < MAX_SLOTS) 44f + gapV else 0f
                   val sixV = (maxWidth.value - 8f * 5) / 6f
                   val fitV = if (n == 0) sixV else (maxWidth.value - plusV - gapV * (n - 1)) / n
@@ -587,7 +586,7 @@ fun SoundToggle(on: Boolean, onChange: (Boolean) -> Unit) {
     val bg = if (on) cs.primary else cs.secondaryContainer
     val fg = if (on) cs.onPrimary else cs.onSecondaryContainer
     Box(
-        Modifier.size(48.dp).clip(CircleShape).background(bg)
+        Modifier.size(width = 52.dp, height = 40.dp).clip(RoundedCornerShape(20.dp)).background(bg)
             .clickable(role = Role.Switch, onClickLabel = "Sound when touching frets") { onChange(!on) },
         contentAlignment = Alignment.Center
     ) {

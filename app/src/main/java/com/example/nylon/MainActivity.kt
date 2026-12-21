@@ -384,11 +384,7 @@ fun GuitarApp(state: GuitarState) {
                               .size.width.toDp()
                       } ?: 0.dp) + 16.dp
                   }.coerceAtLeast(78.dp)
-                  val showAdd = state.slots.size < MAX_SLOTS
-                  Row(
-                      Modifier.fillMaxWidth()
-                          .padding(end = if (showAdd) 48.dp else 0.dp)
-                          .horizontalScroll(rememberScrollState()),
+                  Row(Modifier.horizontalScroll(rememberScrollState()).padding(end = 4.dp),
                       verticalAlignment = Alignment.CenterVertically,
                       horizontalArrangement = Arrangement.spacedBy(gapV.dp)) {
                     state.slots.forEachIndexed { i, (r, q) ->
@@ -408,14 +404,14 @@ fun GuitarApp(state: GuitarState) {
                                 color = if (on) cs.onPrimary else cs.onSecondaryContainer)
                         }
                     }
-                  }
-                  if (showAdd) {
-                      Box(
-                          Modifier.align(Alignment.CenterEnd).size(44.dp).clip(RoundedCornerShape(22.dp))
-                              .background(cs.secondaryContainer)
-                              .clickable { state.slots.add(0 to 0); state.requestSelect(state.slots.size - 1, scope); editing = state.slots.size - 1; state.haptics?.click() },
-                          contentAlignment = Alignment.Center
-                      ) { Text("+", style = MaterialTheme.typography.titleLarge, color = cs.onSecondaryContainer) }
+                    if (state.slots.size < MAX_SLOTS) {
+                        Box(
+                            Modifier.size(44.dp).clip(RoundedCornerShape(22.dp))
+                                .background(cs.secondaryContainer)
+                                .clickable { state.slots.add(0 to 0); state.requestSelect(state.slots.size - 1, scope); editing = state.slots.size - 1; state.haptics?.click() },
+                            contentAlignment = Alignment.Center
+                        ) { Text("+", style = MaterialTheme.typography.titleLarge, color = cs.onSecondaryContainer) }
+                    }
                   }
                 }
                 SoundToggle(state.soundOnTouch) { state.soundOnTouch = it; state.haptics?.toggle(it) }

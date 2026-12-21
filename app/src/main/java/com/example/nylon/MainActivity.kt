@@ -1129,11 +1129,20 @@ fun TuningSheet(state: GuitarState, onDismiss: () -> Unit) {
                 }
             }
             Text("Presets", style = MaterialTheme.typography.labelLarge)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(onClick = { setAll(0, 0, 0, 0, 0, 0); state.haptics?.tick(0.45f) }) { Text("Standard") }
-                FilledTonalButton(onClick = { setAll(-2, 0, 0, 0, 0, 0); state.haptics?.tick(0.45f) }) { Text("Drop D") }
-                FilledTonalButton(onClick = { setAll(-2, 0, 0, 0, -2, -2); state.haptics?.tick(0.45f) }) { Text("DADGAD") }
-                FilledTonalButton(onClick = { setAll(-2, -2, 0, 0, 0, -2); state.haptics?.tick(0.45f) }) { Text("Open G") }
+            val presets = listOf(                                    // name to per-string offsets in semitones from standard (low string first)
+                "E Standard" to intArrayOf(0, 0, 0, 0, 0, 0),          // E A D G B E
+                "Drop D" to intArrayOf(-2, 0, 0, 0, 0, 0),             // D A D G B E
+                "Eb Standard" to intArrayOf(-1, -1, -1, -1, -1, -1),   // Eb Ab Db Gb Bb Eb
+                "Drop Db" to intArrayOf(-3, -1, -1, -1, -1, -1),       // Db Ab Db Gb Bb Eb
+                "D Standard" to intArrayOf(-2, -2, -2, -2, -2, -2),    // D G C F A D
+                "Drop C" to intArrayOf(-4, -2, -2, -2, -2, -2),        // C G C F A D
+                "DADGAD" to intArrayOf(-2, 0, 0, 0, -2, -2),           // D A D G A D
+                "Open G" to intArrayOf(-2, -2, 0, 0, 0, -2),           // D G D G B D
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                for ((name, o) in presets) {
+                    FilledTonalButton(onClick = { setAll(*o); state.haptics?.tick(0.45f) }) { Text(name) }
+                }
             }
             Text("Strings", style = MaterialTheme.typography.labelLarge)
             for (s in 0..5) {

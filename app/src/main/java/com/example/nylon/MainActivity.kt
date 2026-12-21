@@ -370,7 +370,7 @@ fun GuitarApp(state: GuitarState) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(state.chordName(), Modifier.width(64.dp), style = MaterialTheme.typography.titleLarge, color = cs.primary)
-                Box(Modifier.weight(1f)) {
+                BoxWithConstraints(Modifier.weight(1f)) {
                   // Keep chord labels at 16sp; let the row scroll instead of squeezing them.
                   val n = state.slots.size
                   val gapV = if (n > 4) 4f else 8f
@@ -385,13 +385,21 @@ fun GuitarApp(state: GuitarState) {
                               .size.width.toDp()
                       } ?: 0.dp) + 16.dp
                   }.coerceAtLeast(72.dp)
+                  val showAdd = n < MAX_SLOTS
+                  val itemCount = n + if (showAdd) 1 else 0
+                  val itemGaps = (itemCount - 1).coerceAtLeast(0)
+                  val naturalWidth = slotW * n.toFloat() +
+                      (if (showAdd) 48.dp else 0.dp) + gapV.dp * itemGaps.toFloat()
+                  val rowWidth = maxOf(maxWidth, naturalWidth)
                   val chordScrollState = rememberScrollState()
                   LaunchedEffect(n, chordScrollState.maxValue) {
                       if (n >= 7) chordScrollState.animateScrollTo(chordScrollState.maxValue)
                   }
-                  Row(Modifier.horizontalScroll(chordScrollState).padding(end = 4.dp),
+                  Row(
+                      Modifier.horizontalScroll(chordScrollState).width(rowWidth),
                       verticalAlignment = Alignment.CenterVertically,
-                      horizontalArrangement = Arrangement.spacedBy(gapV.dp)) {
+                      horizontalArrangement = if (n >= 7 && naturalWidth <= maxWidth) Arrangement.SpaceBetween
+                          else Arrangement.spacedBy(gapV.dp)) {
                     state.slots.forEachIndexed { i, (r, q) ->
                         val on = state.sel == i
                         val cornerRadius = expressiveButtonCornerRadius(on)
@@ -409,9 +417,9 @@ fun GuitarApp(state: GuitarState) {
                                 color = if (on) cs.onPrimary else cs.onSecondaryContainer)
                         }
                     }
-                    if (state.slots.size < MAX_SLOTS) {
+                    if (showAdd) {
                         Box(
-                            Modifier.size(44.dp).clip(RoundedCornerShape(22.dp))
+                            Modifier.padding(end = 4.dp).size(44.dp).clip(RoundedCornerShape(22.dp))
                                 .background(cs.secondaryContainer)
                                 .clickable { state.slots.add(0 to 0); state.requestSelect(state.slots.size - 1, scope); editing = state.slots.size - 1; state.haptics?.click() },
                             contentAlignment = Alignment.Center

@@ -36,5 +36,4 @@ dependencies {
     implementation(platform("androidx.compose:compose-bom:2025.09.00"))   // pins Compose 1.9 + Material3 1.4 (has Expressive APIs)
     implementation("androidx.compose.material3:material3")
     implementation("androidx.activity:activity-compose:1.11.0")
-    implementation("com.google.android.material:material:1.12.0")           // MaterialColors.harmonize: custom colours that follow the theme
 }

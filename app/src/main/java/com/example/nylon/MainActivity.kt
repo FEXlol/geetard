@@ -589,9 +589,9 @@ private fun ButtonIcon(name: String, color: Color) {
         fun line(x0: Float, y0: Float, x1: Float, y1: Float, w: Float = 2f) =
             drawLine(color, Offset(x0 * u, y0 * u), Offset(x1 * u, y1 * u), w * u, StrokeCap.Round)
         when (name) {
-            "Barre" -> {                                 // one finger laid across the strings, between two frets
-                for (y in floatArrayOf(6f, 12f, 18f)) line(3f, y, 21f, y, 1.6f)
-                for (x in floatArrayOf(5.5f, 18.5f)) line(x, 3.5f, x, 20.5f, 1.4f)   // frets
+            "Barre" -> {                                 // one finger laid across the strings, which run between two frets at their ends
+                for (y in floatArrayOf(6f, 12f, 18f)) line(4f, y, 20f, y, 1.6f)
+                for (x in floatArrayOf(4f, 20f)) line(x, 3f, x, 21f, 2.6f)           // frets (thicker than strings, thinner than the finger)
                 line(12f, 4f, 12f, 20f, 6f)
             }
             "Mute" -> {                                  // a vibrating string, struck through

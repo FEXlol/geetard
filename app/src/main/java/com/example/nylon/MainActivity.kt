@@ -108,6 +108,7 @@ class GuitarState(private val synth: GuitarSynth, initialSlots: List<Pair<Int, I
     var cents by mutableFloatStateOf(initialCents)
     var soundOnTouch by mutableStateOf(false)
     var capo by mutableIntStateOf(0)                          // capo fret (0 = none): every string's "open" note is at this fret
+    var haptics: Haptics? = null                              // set by the activity
     var barreMode by mutableStateOf(false)                    // barre button: dragging across strings makes a barre (otherwise a drag bends)
     var muteOn by mutableStateOf(false)                       // mute button: strums/plucks come out as dead, rubbing sounds
     private val lastDown = BooleanArray(6)                    // direction of each string's last stroke, so repeats alternate down/up
@@ -284,15 +285,17 @@ class GuitarState(private val synth: GuitarSynth, initialSlots: List<Pair<Int, I
 
 class MainActivity : ComponentActivity() {
     private val synth = GuitarSynth()
+    private lateinit var haptics: Haptics
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        haptics = Haptics(applicationContext)
         synth.loadSamples(applicationContext)     // real nylon recordings, decoded in the background
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowCompat.getInsetsController(window, window.decorView).apply {
             hide(WindowInsetsCompat.Type.systemBars())
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
-        setContent { NylonTheme { GuitarApp(remember { GuitarState(synth, loadSlots(applicationContext), loadOffsets(applicationContext), loadCents(applicationContext)) }) } }
+        setContent { NylonTheme { GuitarApp(remember { GuitarState(synth, loadSlots(applicationContext), loadOffsets(applicationContext), loadCents(applicationContext)).also { it.haptics = haptics } }) } }
     }
     override fun onStart() { super.onStart(); synth.start() }
     override fun onStop() { super.onStop(); synth.stop() }
@@ -373,8 +376,8 @@ fun GuitarApp(state: GuitarState) {
                                 .clip(RoundedCornerShape(if (on) 14.dp else 22.dp))
                                 .background(if (on) cs.primary else cs.secondaryContainer)
                                 .combinedClickable(
-                                    onClick = { state.requestSelect(if (on) -1 else i, scope) },
-                                    onLongClick = { state.requestSelect(i, scope); editing = i }),
+                                    onClick = { state.requestSelect(if (on) -1 else i, scope); if (on) state.haptics?.chordOff() else state.haptics?.chordSelect() },
+                                    onLongClick = { state.requestSelect(i, scope); editing = i; state.haptics?.longPress() }),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(NOTES[r] + (if (q == 0) "" else ChordFinder.QUALITIES[q].first),
@@ -386,14 +389,14 @@ fun GuitarApp(state: GuitarState) {
                         Box(
                             Modifier.height(44.dp).widthIn(min = 44.dp).clip(RoundedCornerShape(22.dp))
                                 .background(cs.secondaryContainer)
-                                .clickable { state.slots.add(0 to 0); state.requestSelect(state.slots.size - 1, scope); editing = state.slots.size - 1 },
+                                .clickable { state.slots.add(0 to 0); state.requestSelect(state.slots.size - 1, scope); editing = state.slots.size - 1; state.haptics?.click() },
                             contentAlignment = Alignment.Center
                         ) { Text("+", style = MaterialTheme.typography.titleLarge, color = cs.onSecondaryContainer) }
                     }
                   }
                 }
-                SoundToggle(state.soundOnTouch) { state.soundOnTouch = it }
-                Button(onClick = { showTuning = true }) { Text("Tune") }
+                SoundToggle(state.soundOnTouch) { state.soundOnTouch = it; state.haptics?.toggle(it) }
+                Button(onClick = { showTuning = true; state.haptics?.click(0.45f) }) { Text("Tune") }
             }
             Row(Modifier.weight(1f).padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 // ---- Left: fretboard (3/4) ----
@@ -413,7 +416,7 @@ fun GuitarApp(state: GuitarState) {
                         }
                         Fretboard(state, Modifier.weight(1f).fillMaxHeight())
                     }
-                    FretRail(state.scroll, { state.scroll = it }, state.capo, Modifier.fillMaxWidth().height(36.dp).padding(top = 6.dp))
+                    FretRail(state.scroll, { state.scroll = it }, state.capo, state.haptics, Modifier.fillMaxWidth().height(36.dp).padding(top = 6.dp))
                 }
                 // ---- Right: strings (1/4) ----
                 Column(Modifier.weight(1f).fillMaxHeight()) {
@@ -458,14 +461,18 @@ private fun StripButton(text: String, on: Boolean, modifier: Modifier, gesture: 
 fun ControlStrip(state: GuitarState, modifier: Modifier) {
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         StripButton("Barre", state.barreMode, Modifier.weight(1f).fillMaxHeight(),
-            Modifier.clickable(role = Role.Switch) { state.barreMode = !state.barreMode })
+            Modifier.clickable(role = Role.Switch) { state.barreMode = !state.barreMode; state.haptics?.toggle(state.barreMode) })
         StripButton("Mute", state.muteOn, Modifier.weight(1f).fillMaxHeight(),
-            Modifier.clickable(role = Role.Switch) { state.setMute(!state.muteOn) })
+            Modifier.clickable(role = Role.Switch) { state.setMute(!state.muteOn); state.haptics?.muteToggle(state.muteOn) })
         StripButton("Slap", false, Modifier.weight(1f).fillMaxHeight(),
-            Modifier.pointerInput(Unit) { detectTapGestures(onPress = { state.slap() }) })
+            Modifier.pointerInput(Unit) { detectTapGestures(onPress = { state.slap(); state.haptics?.slap() }) })
         // tap = put the capo on (at the first fret you can see) or take it off; drag the bar on the neck to move it
         StripButton("Capo", state.capo > 0, Modifier.weight(1f).fillMaxHeight(),
-            Modifier.clickable { state.capo = if (state.capo > 0) 0 else max(1, floor(state.scroll).toInt() + 1) })
+            Modifier.clickable {
+                val placing = state.capo == 0
+                state.capo = if (placing) max(1, floor(state.scroll).toInt() + 1) else 0
+                if (placing) state.haptics?.capoOn() else state.haptics?.capoOff()
+            })
     }
 }
 
@@ -544,6 +551,7 @@ private fun DrawScope.finger(tm: TextMeasurer, text: String, cx: Float, cy: Floa
 
 /** one finger on the fretboard */
 private class Touch(val row0: Int, var fret: Int, val downX: Float, val downY: Float) {
+    var bendStep = 0; var atLimit = false; var bendFrac = 0f   // for the bend haptics
     var row1 = row0            // the other end of a barre
     var mode = 0               // 0 = just pressed, 1 = barre (Barre button on + drag across strings), 2 = bend (any drag)
 }
@@ -579,16 +587,20 @@ fun Fretboard(state: GuitarState, modifier: Modifier) {
                         val t = touches[c.id]
                         if (c.id in capoPtrs) {
                             // dragging the capo: it follows your finger fret by fret; drag it off the nut to take it off
-                            state.capo = if (fretAtX(c.position.x) < 0.15f) 0 else cellAt(c.position.x).coerceIn(1, MAX_CAPO)
+                            val nc = if (fretAtX(c.position.x) < 0.15f) 0 else cellAt(c.position.x).coerceIn(1, MAX_CAPO)
+                            if (nc != state.capo) { if (nc == 0) state.haptics?.capoOff() else state.haptics?.capoStep() }
+                            state.capo = nc
                         } else if (t == null && state.capo > 0 &&
                             abs(c.position.x - (xOfFret(state.capo - 1f) + xOfFret(state.capo.toFloat())) / 2f) <=
                             min(rowH * 0.4f, (xOfFret(state.capo.toFloat()) - xOfFret(state.capo - 1f)) * 0.32f) * 1.4f) {
                             capoPtrs.add(c.id)                    // touched the capo bar: grab it
+                            state.haptics?.capoGrab()
                         } else if (t == null) {
                             // the note under the finger is fixed from now until it lifts
                             val row = rowAt(c.position.y)
                             val fret = cellAt(c.position.x)
                             touches[c.id] = Touch(row, fret, c.position.x, c.position.y)
+                            state.haptics?.fretPress(5 - row, state.soundOnTouch)
                             if (state.soundOnTouch) state.playAt(5 - row, fret, 0.7f)
                         } else {
                             val dy = c.position.y - t.downY
@@ -598,19 +610,22 @@ fun Fretboard(state: GuitarState, modifier: Modifier) {
                                 val nf = cellAt(c.position.x)
                                 if (nf != t.fret) {
                                     t.fret = nf
+                                    state.haptics?.fretCross(5 - t.row0)
                                     for (r in min(t.row0, t.row1)..max(t.row0, t.row1)) state.slideTo(5 - r, nf)
                                 }
                             }
                             val pull = if (slide) abs(dy) else hypot(dx, dy)     // while sliding, only an up/down pull bends
                             if (t.mode == 0) {
-                                if (state.barreMode) { if (abs(dy) > slop) t.mode = 1 }   // Barre button on: drag across strings = barre
-                                else if (pull > bendSlop) t.mode = 2                       // otherwise a deliberate drag bends
+                                if (state.barreMode) { if (abs(dy) > slop) { t.mode = 1; state.haptics?.barreForm() } }   // Barre button on: drag across strings = barre
+                                else if (pull > bendSlop) { t.mode = 2; state.haptics?.bendGrab(5 - t.row0) }                // otherwise a deliberate drag bends
                             }
                             if (t.mode == 1) {
                                 val row = rowAt(c.position.y)
                                 if (row != t.row1) {
                                     val lo0 = min(t.row0, t.row1); val hi0 = max(t.row0, t.row1)
                                     t.row1 = row
+                                    val reached = if (row > hi0) row - hi0 else if (row < lo0) lo0 - row else 0
+                                    if (reached > 0) state.haptics?.stringReach(reached)      // a tick for every string the finger moves onto
                                     if (state.soundOnTouch) {          // sound the strings the barre just reached
                                         var j = 0
                                         if (row > hi0) for (r in hi0 + 1..row) state.playAt(5 - r, t.fret, 0.7f, j++ * 9f)
@@ -621,13 +636,20 @@ fun Fretboard(state: GuitarState, modifier: Modifier) {
                                 // bend grows from nothing the further you drag (up/down/sideways), up to the limit
                                 val amt = (pull - bendSlop).coerceIn(0f, rowH * MAX_BEND_ROWS)
                                 val shown = if (dy >= 0f) amt else -amt
-                                state.setBend(5 - t.row0, shown, amt / (rowH * MAX_BEND_ROWS) * 2f)
+                                val frac = amt / (rowH * MAX_BEND_ROWS)
+                                state.setBend(5 - t.row0, shown, frac * 2f)
+                                // tension ticks every eighth of the way (up and down), one firm stop at the limit
+                                val stepNow = (frac * 8f).toInt()
+                                if (frac >= 0.999f) { if (!t.atLimit) { t.atLimit = true; state.haptics?.bendLimit() } }
+                                else { t.atLimit = false; if (stepNow != t.bendStep) state.haptics?.bendTension(frac) }
+                                t.bendStep = stepNow; t.bendFrac = frac
                             }
                         }
                     } else {
-                        capoPtrs.remove(c.id)
+                        if (capoPtrs.remove(c.id) && state.capo > 0) state.haptics?.capoDrop()
                         val t = touches.remove(c.id)
-                        if (t != null && t.mode == 2) state.endBend(5 - t.row0)
+                        if (t != null && t.mode == 2) { state.endBend(5 - t.row0); state.haptics?.bendRelease(t.bendFrac) }
+                        else if (t != null) state.haptics?.fretRelease()
                     }
                     c.consume()
                 }
@@ -720,7 +742,7 @@ fun Fretboard(state: GuitarState, modifier: Modifier) {
 }
 
 @Composable
-fun FretRail(scroll: Float, onScroll: (Float) -> Unit, capo: Int, modifier: Modifier) {
+fun FretRail(scroll: Float, onScroll: (Float) -> Unit, capo: Int, haptics: Haptics?, modifier: Modifier) {
     val cs = MaterialTheme.colorScheme
     val tm = rememberTextMeasurer()
     val cur by rememberUpdatedState(scroll)
@@ -728,10 +750,14 @@ fun FretRail(scroll: Float, onScroll: (Float) -> Unit, capo: Int, modifier: Modi
     Canvas(
         modifier
             .pointerInput(Unit) {
-                detectTapGestures { o -> onScroll(fretAt(fretPos(o.x / size.width * TOTAL) - WINDOW / 2f).coerceIn(0f, maxS)) }
+                detectTapGestures { o -> haptics?.railTap(); onScroll(fretAt(fretPos(o.x / size.width * TOTAL) - WINDOW / 2f).coerceIn(0f, maxS)) }
             }
             .pointerInput(Unit) {
-                detectHorizontalDragGestures { _, dx -> onScroll((cur + dx / size.width * TOTAL).coerceIn(0f, maxS)) }
+                detectHorizontalDragGestures { _, dx ->
+                    val next = (cur + dx / size.width * TOTAL).coerceIn(0f, maxS)
+                    if (floor(next).toInt() != floor(cur).toInt()) haptics?.railStep()      // a faint tick for each fret that passes
+                    onScroll(next)
+                }
             }
     ) {
         val h = size.height
@@ -768,11 +794,12 @@ fun StringsPanel(state: GuitarState, modifier: Modifier) {
             while (true) {
                 val ev = awaitPointerEvent()
                 val h = size.height.toFloat()
+                val hp = state.haptics
                 for (c in ev.changes) {
                     if (c.pressed) {
                         val row = (c.position.y / h * 6).toInt().coerceIn(0, 5)
                         val prev = lastRow[c.id]
-                        if (prev == null) state.pluck(5 - row, 0.7f)
+                        if (prev == null) { state.pluck(5 - row, 0.7f); hp?.stringTap(5 - row, 0.7f) }
                         else if (prev != row) {
                             val dt = (c.uptimeMillis - c.previousUptimeMillis).coerceAtLeast(1L)
                             val speed = abs(c.position.y - c.previousPosition.y) / dt
@@ -784,10 +811,12 @@ fun StringsPanel(state: GuitarState, modifier: Modifier) {
                             val gap = if (down) 10f else 7f
                             var r = prev + step
                             var j = 0
-                            while (true) { state.pluck(5 - r, vel * (1f - 0.04f * j), j * gap, down); j++; if (r == row) break; r += step }
+                            val crossed = ArrayList<Int>()
+                            while (true) { state.pluck(5 - r, vel * (1f - 0.04f * j), j * gap, down); crossed.add(5 - r); j++; if (r == row) break; r += step }
+                            hp?.strum(crossed.toIntArray(), vel, down, gap)
                         }
                         lastRow[c.id] = row
-                    } else lastRow.remove(c.id)
+                    } else if (lastRow.remove(c.id) != null) hp?.stringRelease()
                     c.consume()
                 }
             }
@@ -827,7 +856,7 @@ fun TuningSheet(state: GuitarState, onDismiss: () -> Unit) {
                     Text("Off = just shows hollow guide rings and you place your own fingers",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Switch(checked = state.autoFret, onCheckedChange = { state.autoFret = it })
+                Switch(checked = state.autoFret, onCheckedChange = { state.autoFret = it; state.haptics?.toggle(it) })
             }
 
             Text("Tuning", style = MaterialTheme.typography.titleMedium)
@@ -835,29 +864,29 @@ fun TuningSheet(state: GuitarState, onDismiss: () -> Unit) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 for (n in NOTES.indices) {
                     val off = Math.floorMod(n - 4 + 6, 12) - 6        // semitones relative to E; E = standard
-                    FilterChip(selected = state.offsets.all { it == off }, onClick = { setAll(off, off, off, off, off, off) },
+                    FilterChip(selected = state.offsets.all { it == off }, onClick = { setAll(off, off, off, off, off, off); state.haptics?.tick(0.45f) },
                         label = { Text(NOTES[n]) })
                 }
             }
             Text("Presets", style = MaterialTheme.typography.labelLarge)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(onClick = { setAll(0, 0, 0, 0, 0, 0) }) { Text("Standard") }
-                FilledTonalButton(onClick = { setAll(-2, 0, 0, 0, 0, 0) }) { Text("Drop D") }
-                FilledTonalButton(onClick = { setAll(-2, 0, 0, 0, -2, -2) }) { Text("DADGAD") }
-                FilledTonalButton(onClick = { setAll(-2, -2, 0, 0, 0, -2) }) { Text("Open G") }
+                FilledTonalButton(onClick = { setAll(0, 0, 0, 0, 0, 0); state.haptics?.tick(0.45f) }) { Text("Standard") }
+                FilledTonalButton(onClick = { setAll(-2, 0, 0, 0, 0, 0); state.haptics?.tick(0.45f) }) { Text("Drop D") }
+                FilledTonalButton(onClick = { setAll(-2, 0, 0, 0, -2, -2); state.haptics?.tick(0.45f) }) { Text("DADGAD") }
+                FilledTonalButton(onClick = { setAll(-2, -2, 0, 0, 0, -2); state.haptics?.tick(0.45f) }) { Text("Open G") }
             }
             Text("Strings", style = MaterialTheme.typography.labelLarge)
             for (s in 0..5) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("String ${6 - s}", Modifier.width(72.dp))
-                    FilledTonalIconButton(onClick = { state.offsets[s] = state.offsets[s] - 1 }) { Text("−") }
+                    FilledTonalIconButton(onClick = { state.offsets[s] = state.offsets[s] - 1; state.haptics?.tick(0.45f) }) { Text("−") }
                     Text(state.name(s), Modifier.width(40.dp), style = MaterialTheme.typography.titleLarge)
-                    FilledTonalIconButton(onClick = { state.offsets[s] = state.offsets[s] + 1 }) { Text("+") }
-                    FilledIconButton(onClick = { state.playAt(s, 0, 0.8f, ignoreCapo = true) }) { Text("▶") }
+                    FilledTonalIconButton(onClick = { state.offsets[s] = state.offsets[s] + 1; state.haptics?.tick(0.45f) }) { Text("+") }
+                    FilledIconButton(onClick = { state.playAt(s, 0, 0.8f, ignoreCapo = true); state.haptics?.stringTap(s, 0.8f) }) { Text("▶") }
                 }
             }
             Text("Fine tune: ${"%+.0f".format(state.cents)} cents", style = MaterialTheme.typography.labelLarge)
-            Slider(value = state.cents, onValueChange = { state.cents = it }, valueRange = -50f..50f)
+            Slider(value = state.cents, onValueChange = { v -> if (floor(v / 5f) != floor(state.cents / 5f)) state.haptics?.tick(0.3f); state.cents = v }, valueRange = -50f..50f)
             Text(state.audioStatus(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(24.dp))
         }

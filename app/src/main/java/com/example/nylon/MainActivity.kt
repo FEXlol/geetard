@@ -30,6 +30,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.ViewCompat
+import com.google.android.material.color.MaterialColors
 import kotlinx.coroutines.delay
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -37,6 +38,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerId
@@ -324,6 +326,17 @@ fun NylonTheme(content: @Composable () -> Unit) {
         else -> lightColorScheme()
     }
     MaterialTheme(colorScheme = scheme, content = content)
+}
+
+/**
+ * The wood of the fretboard and bridge. It is a fixed colour, so it is harmonized with the theme the way Material 3
+ * asks for custom colours (MaterialColors.harmonize): its hue is nudged, by at most 15 degrees, towards the dynamic
+ * primary colour. It stays recognisably wood but belongs to whatever palette the wallpaper produces.
+ */
+@Composable
+private fun woodColor(): Color {
+    val primary = MaterialTheme.colorScheme.primary
+    return remember(primary) { Color(MaterialColors.harmonize(0xFF2E1D14.toInt(), primary.toArgb())) }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -671,6 +684,7 @@ private fun DrawScope.noteText(tm: TextMeasurer, text: String, cx: Float, cy: Fl
 
 @Composable
 fun Fretboard(state: GuitarState, modifier: Modifier) {
+    val wood = woodColor()
     val cs = MaterialTheme.colorScheme
     val tm = rememberTextMeasurer()
     val scrollNow by rememberUpdatedState(state.scroll)
@@ -779,7 +793,7 @@ fun Fretboard(state: GuitarState, modifier: Modifier) {
         fun fx(k: Float) = (fretPos(k) - d0) / WINDOW * size.width           // x of fret wire k (0 = nut)
         fun cxOf(f: Int) = (fx(f - 1f) + fx(f.toFloat())) / 2f               // middle of fret f
         fun rrOf(f: Int) = min(rowH * 0.4f, (fx(f.toFloat()) - fx(f - 1f)) * 0.32f)   // finger size follows the fret size
-        drawRect(Color(0xFF2E1D14))
+        drawRect(wood)
         for (k in intArrayOf(3, 5, 7, 9, 12, 15, 17, 19, 21)) {
             val cx = cxOf(k)
             if (cx < -60f || cx > size.width + 60f) continue
@@ -895,6 +909,7 @@ fun FretRail(scroll: Float, onScroll: (Float) -> Unit, capo: Int, haptics: Hapti
 
 @Composable
 fun StringsPanel(state: GuitarState, modifier: Modifier) {
+    val wood = woodColor()
     val cs = MaterialTheme.colorScheme
     Canvas(modifier.pointerInput(Unit) {
         awaitPointerEventScope {
@@ -936,7 +951,7 @@ fun StringsPanel(state: GuitarState, modifier: Modifier) {
         drawCircle(cs.surfaceContainerLowest, size.height * 0.36f, Offset(size.width * 0.3f, size.height / 2))
         drawCircle(cs.outlineVariant, size.height * 0.36f, Offset(size.width * 0.3f, size.height / 2), style = Stroke(6.dp.toPx()))
         val x0 = 0f; val x1 = size.width * 0.89f
-        drawRoundRect(Color(0xFF2E1D14), Offset(size.width * 0.86f, rowH * 0.2f), Size(size.width * 0.08f, size.height - rowH * 0.4f), CornerRadius(8.dp.toPx()))
+        drawRoundRect(wood, Offset(size.width * 0.86f, rowH * 0.2f), Size(size.width * 0.08f, size.height - rowH * 0.4f), CornerRadius(8.dp.toPx()))
         for (r in 0..5) {
             val s = 5 - r; val y = (r + 0.5f) * rowH
             val t = (now - state.stamps[s]) / 1e9f

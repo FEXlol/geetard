@@ -20,6 +20,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.animation.animateDpAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -517,7 +520,15 @@ private fun StripButton(
 ) {
     val cs = MaterialTheme.colorScheme
     val selected = on || pressed
-    Box(modifier.clip(RoundedCornerShape(if (selected) 14.dp else 22.dp))
+    val cornerRadius by animateDpAsState(
+        targetValue = if (selected) 14.dp else 22.dp,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "controlButtonCornerRadius"
+    )
+    Box(modifier.clip(RoundedCornerShape(cornerRadius))
         .background(if (selected) cs.primary else cs.secondaryContainer).then(gesture),
         contentAlignment = Alignment.Center) {
         Text(text, if (vertical) Modifier.wrapContentSize(unbounded = true).rotate(-90f) else Modifier,

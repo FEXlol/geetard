@@ -384,7 +384,7 @@ fun GuitarApp(state: GuitarState) {
                           textMeasurer.measure(label, style = chordTextStyle, maxLines = 1, softWrap = false)
                               .size.width.toDp()
                       } ?: 0.dp) + 16.dp
-                  }.coerceAtLeast(44.dp)
+                  }.coerceAtLeast(78.dp)
                   Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
                       horizontalArrangement = Arrangement.spacedBy(gapV.dp)) {
                     state.slots.forEachIndexed { i, (r, q) ->

@@ -249,15 +249,8 @@ class GuitarState(private val synth: GuitarSynth, initialSlots: List<Pair<Int, I
     }
     /** a finger slid to [fretIn] on string [s]: the note that is ringing carries on at the new pitch (no new pluck).
      *  Only when there is nothing left to carry (dead, too far away to sound natural, muted) is a new note played. */
-    private val lastSlideNanos = LongArray(6)
     fun slideTo(s: Int, fretIn: Int, vel: Float = 0.6f) {
         val fret = max(fretIn, capo)
-        if (s <= 3) {                                       // a finger sliding on a wound string squeaks (faster slide = busier squeak)
-            val now = System.nanoTime()
-            val dt = ((now - lastSlideNanos[s]) / 1e6f).coerceAtLeast(8f)
-            lastSlideNanos[s] = now
-            synth.squeak(s, (1000f / dt / 22f).coerceIn(0.12f, 1f), (dt * 1.3f).coerceIn(45f, 150f))
-        }
         val base = pluckFret[s]
         val age = (System.nanoTime() - pluckNanos[s]) / 1e9
         if (muteOn || base < 0 || age > 2.5 || abs(fret - base) > 7) { playAt(s, fret, vel, 0f, true); return }

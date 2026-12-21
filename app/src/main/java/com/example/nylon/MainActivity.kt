@@ -16,7 +16,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -385,7 +384,12 @@ fun GuitarApp(state: GuitarState) {
                               .size.width.toDp()
                       } ?: 0.dp) + 16.dp
                   }.coerceAtLeast(78.dp)
-                  Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
+                  val showAdd = state.slots.size < MAX_SLOTS
+                  Row(
+                      Modifier.fillMaxWidth()
+                          .padding(end = if (showAdd) 48.dp else 0.dp)
+                          .horizontalScroll(rememberScrollState()),
+                      verticalAlignment = Alignment.CenterVertically,
                       horizontalArrangement = Arrangement.spacedBy(gapV.dp)) {
                     state.slots.forEachIndexed { i, (r, q) ->
                         val on = state.sel == i
@@ -404,14 +408,14 @@ fun GuitarApp(state: GuitarState) {
                                 color = if (on) cs.onPrimary else cs.onSecondaryContainer)
                         }
                     }
-                    if (state.slots.size < MAX_SLOTS) {
-                        Box(
-                            Modifier.height(44.dp).widthIn(min = 44.dp).clip(RoundedCornerShape(22.dp))
-                                .background(cs.secondaryContainer)
-                                .clickable { state.slots.add(0 to 0); state.requestSelect(state.slots.size - 1, scope); editing = state.slots.size - 1; state.haptics?.click() },
-                            contentAlignment = Alignment.Center
-                        ) { Text("+", style = MaterialTheme.typography.titleLarge, color = cs.onSecondaryContainer) }
-                    }
+                  }
+                  if (showAdd) {
+                      Box(
+                          Modifier.align(Alignment.CenterEnd).size(44.dp).clip(RoundedCornerShape(22.dp))
+                              .background(cs.secondaryContainer)
+                              .clickable { state.slots.add(0 to 0); state.requestSelect(state.slots.size - 1, scope); editing = state.slots.size - 1; state.haptics?.click() },
+                          contentAlignment = Alignment.Center
+                      ) { Text("+", style = MaterialTheme.typography.titleLarge, color = cs.onSecondaryContainer) }
                   }
                 }
                 SoundToggle(state.soundOnTouch) { state.soundOnTouch = it; state.haptics?.toggle(it) }
@@ -591,7 +595,7 @@ fun SoundToggle(on: Boolean, onChange: (Boolean) -> Unit) {
     val bg = if (on) cs.primary else cs.secondaryContainer
     val fg = if (on) cs.onPrimary else cs.onSecondaryContainer
     Box(
-        Modifier.size(48.dp).clip(CircleShape).background(bg)
+        Modifier.size(width = 52.dp, height = 40.dp).clip(RoundedCornerShape(20.dp)).background(bg)
             .clickable(role = Role.Switch, onClickLabel = "Sound when touching frets") { onChange(!on) },
         contentAlignment = Alignment.Center
     ) {

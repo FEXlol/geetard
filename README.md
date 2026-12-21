@@ -1,4 +1,4 @@
-# geetard
+# nylon-geetar
 
 vibecoded material 3 (expressive?) guitar app
 

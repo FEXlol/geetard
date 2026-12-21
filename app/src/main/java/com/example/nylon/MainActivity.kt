@@ -609,45 +609,79 @@ private fun ButtonIcon(name: String, color: Color) {
                 line(5.5f, 13f, 9f, 17f, 2.4f)
                 line(2.5f, 8f, 5f, 9f, 1.6f); line(4f, 4f, 6f, 6f, 1.6f); line(8f, 2f, 9f, 3.5f, 1.6f)
             }
-            "Capo" -> {                                  // a quick-release capo, side on: jaw + pad, pivot hole, frame leg, spring, lever and latch bar
-                val k = 0.0515f                          // the glyph is drawn on a 512 grid and fitted onto the 24 grid
-                fun fx(x: Float) = (12f + (x - 255f) * k) * u
-                fun fy(y: Float) = (12f + (y - 256f) * k) * u
-                val body = Path().apply {
-                    fillType = PathFillType.EvenOdd
-                    moveTo(fx(93f), fy(130f))
-                    quadraticTo(fx(93f), fy(62f), fx(160f), fy(62f))
-                    lineTo(fx(424f), fy(86f)); quadraticTo(fx(432f), fy(87f), fx(432f), fy(96f))
-                    lineTo(fx(432f), fy(120f)); quadraticTo(fx(432f), fy(130f), fx(422f), fy(131f))
-                    lineTo(fx(212f), fy(132f))
-                    lineTo(fx(243f), fy(225f)); lineTo(fx(190f), fy(232f)); lineTo(fx(125f), fy(445f))   // tucks under the lever, then down the leg
-                    quadraticTo(fx(120f), fy(449f), fx(112f), fy(447f))
-                    lineTo(fx(88f), fy(443f)); quadraticTo(fx(77f), fy(441f), fx(80f), fy(428f))
+            "Capo" -> {                                  // a quick-release capo, side on. Traced (bezier curves, not hand-placed points) from the reference silhouette; 351 x 383 source px fitted onto the 24 grid
+                val k = 0.0515f
+                fun fx(x: Float) = (12f + (x - 254.5f) * k) * u
+                fun fy(y: Float) = (12f + (y - 231.5f) * k) * u
+                val capo = Path().apply {
+                    fillType = PathFillType.EvenOdd             // the pivot hole is cut out of the frame
+                    moveTo(fx(82.8f), fy(422.5f))
+                    cubicTo(fx(81.3f), fy(421.7f), fx(79.9f), fy(420.1f), fx(79.5f), fy(419.1f))
+                    cubicTo(fx(79.2f), fy(418.0f), fx(79.6f), fy(401.0f), fx(80.4f), fy(381.3f))
+                    cubicTo(fx(81.3f), fy(361.6f), fx(84.2f), fy(291.5f), fx(86.9f), fy(225.5f))
+                    cubicTo(fx(92.7f), fy(85.9f), fx(92.4f), fy(91.1f), fx(95.0f), fy(82.8f))
+                    cubicTo(fx(101.9f), fy(60.3f), fx(123.6f), fy(42.7f), fx(147.3f), fy(40.5f))
+                    cubicTo(fx(151.3f), fy(40.1f), fx(200.1f), fy(43.6f), fx(286.0f), fy(50.4f))
+                    cubicTo(fx(358.9f), fy(56.2f), fx(420.4f), fy(61.2f), fx(422.7f), fy(61.5f))
+                    cubicTo(fx(425.6f), fy(61.9f), fx(427.6f), fy(62.9f), fx(429.0f), fy(64.7f))
+                    cubicTo(fx(430.8f), fy(67.1f), fx(431.0f), fy(68.7f), fx(431.0f), fy(86.1f))
+                    cubicTo(fx(431.0f), fy(97.7f), fx(430.6f), fy(105.8f), fx(429.9f), fy(107.3f))
+                    cubicTo(fx(428.1f), fy(111.2f), fx(424.9f), fy(112.0f), fx(410.5f), fy(112.0f))
+                    lineTo(fx(397.0f), fy(112.0f)); lineTo(fx(397.0f), fy(119.5f))
+                    cubicTo(fx(397.0f), fy(129.0f), fx(395.3f), fy(133.4f), fx(391.0f), fy(134.9f))
+                    cubicTo(fx(388.7f), fy(135.7f), fx(369.6f), fy(135.9f), fx(325.3f), fy(135.7f))
+                    lineTo(fx(262.8f), fy(135.5f)); lineTo(fx(260.4f), fy(132.7f))
+                    cubicTo(fx(258.3f), fy(130.2f), fx(258.0f), fy(129.0f), fx(258.0f), fy(120.9f))
+                    lineTo(fx(258.0f), fy(112.0f)); lineTo(fx(237.5f), fy(112.0f))
+                    cubicTo(fx(226.2f), fy(112.0f), fx(217.0f), fy(112.3f), fx(217.0f), fy(112.6f))
+                    cubicTo(fx(217.0f), fy(112.9f), fx(219.8f), fy(117.8f), fx(223.2f), fy(123.4f))
+                    cubicTo(fx(226.6f), fy(128.9f), fx(236.3f), fy(145.0f), fx(244.8f), fy(159.0f))
+                    cubicTo(fx(253.3f), fy(173.0f), fx(260.3f), fy(184.6f), fx(260.5f), fy(184.8f))
+                    cubicTo(fx(260.6f), fy(184.9f), fx(287.0f), fy(178.5f), fx(319.3f), fy(170.5f))
+                    cubicTo(fx(364.0f), fy(159.4f), fx(378.4f), fy(156.2f), fx(380.2f), fy(156.9f))
+                    cubicTo(fx(385.0f), fy(158.7f), fx(385.5f), fy(160.4f), fx(385.8f), fy(175.7f))
+                    cubicTo(fx(386.2f), fy(191.1f), fx(385.4f), fy(195.2f), fx(381.7f), fy(197.2f))
+                    cubicTo(fx(380.5f), fy(197.8f), fx(359.1f), fy(205.4f), fx(334.1f), fy(214.1f))
+                    cubicTo(fx(309.1f), fy(222.9f), fx(288.6f), fy(230.1f), fx(288.4f), fy(230.3f))
+                    cubicTo(fx(288.2f), fy(230.4f), fx(289.4f), fy(232.6f), fx(290.9f), fy(235.0f))
+                    cubicTo(fx(292.5f), fy(237.5f), fx(297.6f), fy(245.8f), fx(302.2f), fy(253.5f))
+                    cubicTo(fx(306.9f), fy(261.2f), fx(321.6f), fy(285.5f), fx(335.0f), fy(307.5f))
+                    cubicTo(fx(348.3f), fy(329.5f), fx(363.3f), fy(354.1f), fx(368.1f), fy(362.1f))
+                    cubicTo(fx(377.4f), fy(377.5f), fx(378.7f), fy(381.3f), fx(375.2f), fy(384.8f))
+                    cubicTo(fx(371.7f), fy(388.3f), fx(356.4f), fy(399.8f), fx(354.4f), fy(400.4f))
+                    cubicTo(fx(349.6f), fy(401.9f), fx(347.5f), fy(399.5f), fx(322.4f), fy(364.8f))
+                    cubicTo(fx(308.8f), fy(345.9f), fx(291.3f), fy(321.7f), fx(283.5f), fy(311.0f))
+                    cubicTo(fx(271.0f), fy(293.7f), fx(224.3f), fy(229.3f), fx(215.3f), fy(216.8f))
+                    lineTo(fx(211.8f), fy(212.0f)); lineTo(fx(205.5f), fy(212.0f))
+                    lineTo(fx(199.2f), fy(212.0f)); lineTo(fx(198.8f), fy(224.1f))
+                    cubicTo(fx(198.4f), fy(235.3f), fx(198.2f), fy(236.4f), fx(196.1f), fy(238.1f))
+                    cubicTo(fx(193.0f), fy(240.6f), fx(187.5f), fy(240.5f), fx(185.0f), fy(238.0f))
+                    cubicTo(fx(183.1f), fy(236.1f), fx(183.0f), fy(234.7f), fx(183.0f), fy(218.2f))
+                    cubicTo(fx(183.0f), fy(196.9f), fx(183.1f), fy(196.8f), fx(193.5f), fy(196.0f))
+                    lineTo(fx(199.9f), fy(195.5f)); lineTo(fx(184.9f), fy(174.8f))
+                    cubicTo(fx(172.4f), fy(157.4f), fx(169.5f), fy(154.0f), fx(167.4f), fy(154.0f))
+                    cubicTo(fx(165.8f), fy(154.0f), fx(164.7f), fy(154.7f), fx(164.1f), fy(156.2f))
+                    cubicTo(fx(162.7f), fy(160.3f), fx(152.8f), fy(222.1f), fx(153.4f), fy(223.5f))
+                    cubicTo(fx(153.7f), fy(224.4f), fx(155.3f), fy(225.0f), fx(157.5f), fy(225.0f))
+                    lineTo(fx(161.0f), fy(225.0f)); lineTo(fx(161.0f), fy(213.2f))
+                    cubicTo(fx(161.0f), fy(200.1f), fx(161.9f), fy(197.6f), fx(166.9f), fy(196.5f))
+                    cubicTo(fx(170.2f), fy(195.8f), fx(175.4f), fy(198.0f), fx(176.4f), fy(200.5f))
+                    cubicTo(fx(176.7f), fy(201.4f), fx(177.0f), fy(209.5f), fx(177.0f), fy(218.5f))
+                    cubicTo(fx(177.0f), fy(234.3f), fx(176.9f), fy(235.0f), fx(174.6f), fy(237.6f))
+                    cubicTo(fx(172.4f), fy(240.3f), fx(171.7f), fy(240.4f), fx(160.9f), fy(241.0f))
+                    lineTo(fx(149.6f), fy(241.5f)); lineTo(fx(136.8f), fy(317.5f))
+                    cubicTo(fx(118.2f), fy(428.5f), fx(120.0f), fy(419.1f), fx(117.4f), fy(421.7f))
+                    cubicTo(fx(115.2f), fy(423.9f), fx(114.4f), fy(424.0f), fx(100.3f), fy(424.0f))
+                    cubicTo(fx(89.3f), fy(423.9f), fx(84.8f), fy(423.5f), fx(82.8f), fy(422.5f))
                     close()
-                    addOval(Rect(fx(133f), fy(103f), fx(167f), fy(137f)))                          // pivot hole
-                    moveTo(fx(166f), fy(178f)); lineTo(fx(197f), fy(224f)); lineTo(fx(160f), fy(224f)); close()   // notch
+                    moveTo(fx(158.2f), fy(109.4f))
+                    cubicTo(fx(164.1f), fy(106.4f), fx(167.6f), fy(98.5f), fx(166.0f), fy(91.6f))
+                    cubicTo(fx(164.1f), fy(83.1f), fx(157.9f), fy(78.7f), fx(148.7f), fy(79.3f))
+                    cubicTo(fx(139.4f), fy(79.9f), fx(133.8f), fy(85.7f), fx(133.7f), fy(94.9f))
+                    cubicTo(fx(133.5f), fy(107.6f), fx(146.5f), fy(115.2f), fx(158.2f), fy(109.4f))
+                    close()
                 }
-                val lever = Path().apply {
-                    moveTo(fx(205f), fy(120f)); lineTo(fx(258f), fy(120f)); lineTo(fx(378f), fy(402f))
-                    lineTo(fx(350f), fy(425f)); lineTo(fx(325f), fy(415f)); close()
-                }
-                val bar = Path().apply {
-                    moveTo(fx(262f), fy(205f)); lineTo(fx(380f), fy(180f)); lineTo(fx(386f), fy(190f))
-                    lineTo(fx(386f), fy(218f)); lineTo(fx(378f), fy(223f)); lineTo(fx(300f), fy(250f))
-                    lineTo(fx(285f), fy(235f)); close()
-                }
-                val round = Stroke(0.9f * u, join = StrokeJoin.Round)                         // softens the corners
-                for (shape in listOf(body, lever, bar)) {
-                    drawPath(shape, color)
-                    drawPath(shape, color, style = round)
-                }
-                drawRoundRect(color, Offset(fx(258f), fy(130f)), Size(fx(398f) - fx(258f), fy(160f) - fy(130f)), CornerRadius(1f * u))   // pad under the jaw
-                val spring = Path().apply {                                                       // coil spring between the frame leg and the lever
-                    moveTo(fx(183f), fy(284f))
-                    lineTo(fx(205f), fy(260f)); lineTo(fx(228f), fy(312f))
-                    lineTo(fx(251f), fy(260f)); lineTo(fx(278f), fy(312f))
-                }
-                drawPath(spring, color, style = Stroke(0.95f * u, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                drawPath(capo, color)
             }
         }
     }

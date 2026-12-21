@@ -609,7 +609,7 @@ private fun ButtonIcon(name: String, color: Color) {
                 line(5.5f, 13f, 9f, 17f, 2.4f)
                 line(2.5f, 8f, 5f, 9f, 1.6f); line(4f, 4f, 6f, 6f, 1.6f); line(8f, 2f, 9f, 3.5f, 1.6f)
             }
-            "Capo" -> {                                  // a quick-release capo, side on: jaw + pad, pivot hole, frame leg, lever and latch bar
+            "Capo" -> {                                  // a quick-release capo, side on: jaw + pad, pivot hole, frame leg, spring, lever and latch bar
                 val k = 0.0515f                          // the glyph is drawn on a 512 grid and fitted onto the 24 grid
                 fun fx(x: Float) = (12f + (x - 255f) * k) * u
                 fun fy(y: Float) = (12f + (y - 256f) * k) * u
@@ -620,7 +620,7 @@ private fun ButtonIcon(name: String, color: Color) {
                     lineTo(fx(424f), fy(86f)); quadraticTo(fx(432f), fy(87f), fx(432f), fy(96f))
                     lineTo(fx(432f), fy(120f)); quadraticTo(fx(432f), fy(130f), fx(422f), fy(131f))
                     lineTo(fx(212f), fy(132f))
-                    lineTo(fx(190f), fy(265f)); lineTo(fx(125f), fy(445f))
+                    lineTo(fx(243f), fy(225f)); lineTo(fx(190f), fy(232f)); lineTo(fx(125f), fy(445f))   // tucks under the lever, then down the leg
                     quadraticTo(fx(120f), fy(449f), fx(112f), fy(447f))
                     lineTo(fx(88f), fy(443f)); quadraticTo(fx(77f), fy(441f), fx(80f), fy(428f))
                     close()
@@ -628,7 +628,7 @@ private fun ButtonIcon(name: String, color: Color) {
                     moveTo(fx(166f), fy(178f)); lineTo(fx(197f), fy(224f)); lineTo(fx(160f), fy(224f)); close()   // notch
                 }
                 val lever = Path().apply {
-                    moveTo(fx(205f), fy(135f)); lineTo(fx(258f), fy(135f)); lineTo(fx(378f), fy(402f))
+                    moveTo(fx(205f), fy(120f)); lineTo(fx(258f), fy(120f)); lineTo(fx(378f), fy(402f))
                     lineTo(fx(350f), fy(425f)); lineTo(fx(325f), fy(415f)); close()
                 }
                 val bar = Path().apply {
@@ -642,8 +642,12 @@ private fun ButtonIcon(name: String, color: Color) {
                     drawPath(shape, color, style = round)
                 }
                 drawRoundRect(color, Offset(fx(258f), fy(130f)), Size(fx(398f) - fx(258f), fy(160f) - fy(130f)), CornerRadius(1f * u))   // pad under the jaw
-                for (x in floatArrayOf(166f, 186f))                                              // latch pins
-                    drawLine(color, Offset(fx(x), fy(226f)), Offset(fx(x), fy(262f)), 0.8f * u, StrokeCap.Round)
+                val spring = Path().apply {                                                       // coil spring between the frame leg and the lever
+                    moveTo(fx(183f), fy(284f))
+                    lineTo(fx(205f), fy(260f)); lineTo(fx(228f), fy(312f))
+                    lineTo(fx(251f), fy(260f)); lineTo(fx(278f), fy(312f))
+                }
+                drawPath(spring, color, style = Stroke(0.95f * u, cap = StrokeCap.Round, join = StrokeJoin.Round))
             }
         }
     }

@@ -474,7 +474,8 @@ fun EdgeButtons(state: GuitarState) {
     LaunchedEffect(view, leftPx) {
         var tries = 0
         while (tries < 25) {
-            val r = ViewCompat.getRootWindowInsets(view)?.displayCutout?.boundingRectLeft
+            val r = ViewCompat.getRootWindowInsets(view)?.displayCutout?.boundingRects
+                ?.firstOrNull { it.left == 0 }
             if (r != null && !r.isEmpty) { notch = r; return@LaunchedEffect }
             tries++; delay(120)
         }

@@ -38,8 +38,8 @@ class GuitarSynth {
 
     /** kind: 0 = normal pluck, 1 = muted hit (dead note / palm mute), 2 = slap hit on one string,
      *  3 = damp (stop the string ringing), 4 = body thump of a slap, 5 = slide the ringing note (vel = semitones),
-     *  6 = the "clack" of the hand hitting the strings,
-     *  7 = finger squeak while sliding on a wound string (freq = length in ms, vel = sliding speed) */
+     *  6 = the "clack" of the hand hitting the strings
+     */
     private class Cmd(val s: Int, val freq: Double, val vel: Float, var wait: Int,
                       val smp: ShortArray? = null, val step: Double = 1.0, val gain: Float = 0f, val kind: Int = 0)
 
@@ -284,9 +284,6 @@ class GuitarSynth {
         queue.add(Cmd(string, freq, vel, wait, data, step, (0.9f + 0.4f * vel) * LAYER_TRIM[layer] * smpGain, 2))
     }
 
-    /** the squeak of a finger sliding along a wound string. [speed] 0..1 (fast = higher, busier squeak), [durMs] how long this burst lasts */
-    fun squeak(string: Int, speed: Float, durMs: Float) { queue.add(Cmd(string, durMs.toDouble(), speed, 0, kind = 7)) }
-
     /** the sharp "clack" of a flat hand hitting the strings (three quick bursts, like a clap), adds to a slap */
     fun clap(vel: Float) { queue.add(Cmd(0, 0.0, vel, 0, kind = 6)) }
 
@@ -306,12 +303,6 @@ class GuitarSynth {
     private var thumpAmp = 0f; private var thumpPhase = 0.0
     // the clack of a slap: band-passed noise in a few quick bursts (audio thread only)
     private var clapAge = -1; private var clapAmp = 0f; private var clapA = 0f; private var clapB = 0f
-    // finger squeak: a fast stick-slip pulse train exciting two narrow resonances (audio thread only)
-    private val sqLeft = IntArray(6); private val sqAge = IntArray(6)
-    private val sqAmp = FloatArray(6); private val sqPf = FloatArray(6); private val sqPh = FloatArray(6)
-    private val sqGain = floatArrayOf(1f, 0.9f, 0.8f, 0.3f, 0f, 0f)       // wound strings squeak; the plain nylon ones barely do
-    private val sqBase = doubleArrayOf(1300.0, 1700.0, 2200.0, 2700.0, 3200.0, 3600.0)
-
     /** one-pole low-pass coefficient with the cutoff set relative to the note: [mult] x pitch, kept within lo..hi Hz */
     private fun lowpassFor(f: Double, mult: Double, lo: Double, hi: Double): Float =
         (1.0 - exp(-2 * PI * (f * mult).coerceIn(lo, hi) / sr)).toFloat()
@@ -322,14 +313,6 @@ class GuitarSynth {
             3 -> v.damp()
             5 -> if (v.cur.d != null) v.slide(c.vel)
             6 -> { clapAge = 0; clapAmp = 0.8f * c.vel }
-            7 -> {
-                val q = c.s
-                val dur = max(1, (c.freq / 1000.0 * sr).toInt())
-                if (sqLeft[q] <= 0) { sqAge[q] = 0; sqPh[q] = 0f }
-                sqLeft[q] = max(sqLeft[q], dur)
-                sqAmp[q] = 0.35f * c.vel
-                sqPf[q] = (90f + 520f * c.vel) * (0.85f + 0.3f * Random.nextFloat())       // quicker slide = busier stick-slip
-            }
             4 -> { thumpAmp = 0.5f * c.vel; thumpPhase = 0.0 }
             2 -> {
                 // slap: the real note hit hard by a flat hand: very short, dull, plus the "smack" of the hand itself
@@ -389,8 +372,6 @@ class GuitarSynth {
             val pending = ArrayList<Cmd>()
             val out = FloatArray(burst)                              // one native chunk at a time: a new note waits at most this long
             var lim = 1f                                           // output limiter gain
-            val sq1 = Array(6) { Biquad(sqBase[it], 10.0, sr) }
-            val sq2 = Array(6) { Biquad(sqBase[it] * 1.6, 12.0, sr) }
             while (running) {
                 while (true) {
                     val c = queue.poll() ?: break
@@ -406,15 +387,6 @@ class GuitarSynth {
                     var s = 0f
                     var smp = 0f
                     for (v in voices) { if (v.active) s += v.next(); smp += v.nextSample() }
-                    for (q in 0..3) if (sqLeft[q] > 0) {
-                        sqPh[q] += sqPf[q] / sr
-                        var inp = (Random.nextFloat() * 2f - 1f) * 0.12f           // a little friction noise...
-                        if (sqPh[q] >= 1f) { sqPh[q] -= 1f; inp += 0.7f + 0.6f * Random.nextFloat() }   // ...and a jerk each time the finger "grabs" and slips
-                        val att = min(1f, ++sqAge[q] / (0.004f * sr))
-                        val rel = min(1f, sqLeft[q] / (0.03f * sr))
-                        smp += (sq1[q].process(inp) + 0.6f * sq2[q].process(inp)) * 30f * sqAmp[q] * att * rel * sqGain[q]
-                        sqLeft[q]--
-                    }
                     if (thumpAmp > 1e-4f) {
                         smp += sin(thumpPhase).toFloat() * thumpAmp
                         thumpPhase += 2 * PI * (80.0 + 70.0 * thumpAmp) / sr

@@ -16,6 +16,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -595,7 +596,7 @@ fun SoundToggle(on: Boolean, onChange: (Boolean) -> Unit) {
     val bg = if (on) cs.primary else cs.secondaryContainer
     val fg = if (on) cs.onPrimary else cs.onSecondaryContainer
     Box(
-        Modifier.size(width = 52.dp, height = 40.dp).clip(RoundedCornerShape(20.dp)).background(bg)
+        Modifier.size(48.dp).clip(CircleShape).background(bg)
             .clickable(role = Role.Switch, onClickLabel = "Sound when touching frets") { onChange(!on) },
         contentAlignment = Alignment.Center
     ) {

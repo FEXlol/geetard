@@ -16,7 +16,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -371,35 +370,18 @@ fun GuitarApp(state: GuitarState) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(state.chordName(), Modifier.width(64.dp), style = MaterialTheme.typography.titleLarge, color = cs.primary)
                 BoxWithConstraints(Modifier.weight(1f)) {
-                  // Keep chord labels at 16sp; let the row scroll instead of squeezing them.
+                  // all chord buttons share one width: full size up to 6, then they squeeze together to fit
+                  // (down to 34dp, past that the row scrolls). Text shrinks with them.
                   val n = state.slots.size
-                  val gapV = if (n > 4) 4f else 8f
-                  val chordLabels = state.slots.map { (r, q) ->
-                      NOTES[r] + (if (q == 0) "" else ChordFinder.QUALITIES[q].first)
-                  }
-                  val chordTextStyle = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp)
-                  val textMeasurer = rememberTextMeasurer()
-                  val slotW = with(LocalDensity.current) {
-                      (chordLabels.maxOfOrNull { label ->
-                          textMeasurer.measure(label, style = chordTextStyle, maxLines = 1, softWrap = false)
-                              .size.width.toDp()
-                      } ?: 0.dp) + 16.dp
-                  }.coerceAtLeast(72.dp)
-                  val showAdd = n < MAX_SLOTS
-                  val itemCount = n + if (showAdd) 1 else 0
-                  val itemGaps = (itemCount - 1).coerceAtLeast(0)
-                  val naturalWidth = slotW * n.toFloat() +
-                      (if (showAdd) 48.dp else 0.dp) + gapV.dp * itemGaps.toFloat()
-                  val rowWidth = maxOf(maxWidth, naturalWidth)
-                  val chordScrollState = rememberScrollState()
-                  LaunchedEffect(n, chordScrollState.maxValue) {
-                      if (n >= 7) chordScrollState.animateScrollTo(chordScrollState.maxValue)
-                  }
-                  Row(
-                      Modifier.horizontalScroll(chordScrollState).width(rowWidth),
-                      verticalAlignment = Alignment.CenterVertically,
-                      horizontalArrangement = if (n >= 7 && naturalWidth <= maxWidth) Arrangement.SpaceBetween
-                          else Arrangement.spacedBy(gapV.dp)) {
+                  val gapV = if (n > 8) 4f else 8f
+                  val plusV = if (n < MAX_SLOTS) 44f + gapV else 0f
+                  val sixV = (maxWidth.value - 8f * 5) / 6f
+                  val fitV = if (n == 0) sixV else (maxWidth.value - plusV - gapV * (n - 1)) / n
+                  val slotWv = fitV.coerceIn(minOf(34f, sixV), sixV)
+                  val slotW = slotWv.dp
+                  val chordFont = (16f * slotWv / 78f).coerceIn(9f, 16f).sp
+                  Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(gapV.dp)) {
                     state.slots.forEachIndexed { i, (r, q) ->
                         val on = state.sel == i
                         val cornerRadius = expressiveButtonCornerRadius(on)
@@ -412,14 +394,14 @@ fun GuitarApp(state: GuitarState) {
                                     onLongClick = { state.requestSelect(i, scope); editing = i; state.haptics?.longPress() }),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(chordLabels[i],
-                                style = chordTextStyle, maxLines = 1, softWrap = false,
+                            Text(NOTES[r] + (if (q == 0) "" else ChordFinder.QUALITIES[q].first),
+                                style = MaterialTheme.typography.titleMedium, fontSize = chordFont, maxLines = 1, softWrap = false,
                                 color = if (on) cs.onPrimary else cs.onSecondaryContainer)
                         }
                     }
-                    if (showAdd) {
+                    if (state.slots.size < MAX_SLOTS) {
                         Box(
-                            Modifier.padding(end = 4.dp).size(44.dp).clip(RoundedCornerShape(22.dp))
+                            Modifier.height(44.dp).widthIn(min = 44.dp).clip(RoundedCornerShape(22.dp))
                                 .background(cs.secondaryContainer)
                                 .clickable { state.slots.add(0 to 0); state.requestSelect(state.slots.size - 1, scope); editing = state.slots.size - 1; state.haptics?.click() },
                             contentAlignment = Alignment.Center
@@ -604,7 +586,7 @@ fun SoundToggle(on: Boolean, onChange: (Boolean) -> Unit) {
     val bg = if (on) cs.primary else cs.secondaryContainer
     val fg = if (on) cs.onPrimary else cs.onSecondaryContainer
     Box(
-        Modifier.size(48.dp).clip(CircleShape).background(bg)
+        Modifier.size(width = 52.dp, height = 40.dp).clip(RoundedCornerShape(20.dp)).background(bg)
             .clickable(role = Role.Switch, onClickLabel = "Sound when touching frets") { onChange(!on) },
         contentAlignment = Alignment.Center
     ) {

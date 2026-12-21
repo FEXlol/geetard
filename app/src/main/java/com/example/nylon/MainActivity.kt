@@ -30,7 +30,6 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.ViewCompat
-import com.google.android.material.color.MaterialColors
 import kotlinx.coroutines.delay
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -38,8 +37,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerId
@@ -171,6 +168,9 @@ class GuitarState(private val synth: GuitarSynth, initialSlots: List<Pair<Int, I
             if (cnt >= 2 && hi - lo >= 3 && (lo..hi).all { c[it] >= mn }) intArrayOf(mn, 5 - hi, 5 - lo) else null   // a real barre covers 4+ strings (D = three separate fingers)
         }
     }
+
+    /** the chord on show already uses a barre, so your fingers can't make another */
+    val chordHasBarre: Boolean get() = autoFret && chordBarre != null
 
     /** the barre that acts like a capo for the chord (the widest one; ties -> lowest fret) */
     val activeBarre: IntArray? get() = barres.maxWithOrNull(compareBy<IntArray>({ it[2] - it[1] }, { -it[0] }))
@@ -329,28 +329,15 @@ fun NylonTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = scheme, content = content)
 }
 
-/** How far the wood's colour leans towards the theme: 0 = only harmonized, 1 = entirely the theme's hue. */
-private const val WOOD_TINT = 0.55f
-
 /**
- * The wood of the fretboard and bridge: a fixed brown, harmonized with the theme (MaterialColors.harmonize), then
- * tinted towards the primary colour's hue. The tint keeps the brown's lightness (Oklab L), so the board stays dark
- * and the strings keep their contrast. A grey theme gives a more neutral wood.
+ * Colours for the fretboard and bridge. The board is dark in both light and dark mode (the strings are pale), so it
+ * takes its roles from the dark scheme: tertiaryContainer for the board, and the matching accents for what sits on it.
  */
 @Composable
-private fun woodColor(): Color {
-    val primary = MaterialTheme.colorScheme.primary
-    return remember(primary) {
-        val wood = Color(MaterialColors.harmonize(0xFF2E1D14.toInt(), primary.toArgb())).convert(ColorSpaces.Oklab)
-        val theme = primary.convert(ColorSpaces.Oklab)            // in Oklab: red = L, green = a, blue = b
-        val themeChroma = hypot(theme.green, theme.blue)
-        // the theme's hue, a touch stronger than plain wood but never loud (and no stronger than the theme itself)
-        val chroma = minOf(hypot(wood.green, wood.blue) * 1.6f, 0.045f, themeChroma)
-        val k = if (themeChroma > 0f) chroma / themeChroma else 0f
-        val a = wood.green + (theme.green * k - wood.green) * WOOD_TINT
-        val b = wood.blue + (theme.blue * k - wood.blue) * WOOD_TINT
-        Color(wood.red, a, b, 1f, ColorSpaces.Oklab).convert(ColorSpaces.Srgb)
-    }
+private fun boardScheme(): ColorScheme {
+    val ctx = LocalContext.current
+    val current = MaterialTheme.colorScheme
+    return remember(ctx, current.primary) { if (Build.VERSION.SDK_INT >= 31) dynamicDarkColorScheme(ctx) else darkColorScheme() }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -699,8 +686,7 @@ private fun DrawScope.noteText(tm: TextMeasurer, text: String, cx: Float, cy: Fl
 
 @Composable
 fun Fretboard(state: GuitarState, modifier: Modifier) {
-    val wood = woodColor()
-    val cs = MaterialTheme.colorScheme
+    val cs = boardScheme()
     val tm = rememberTextMeasurer()
     val scrollNow by rememberUpdatedState(state.scroll)
 
@@ -753,9 +739,9 @@ fun Fretboard(state: GuitarState, modifier: Modifier) {
                                     for (r in min(t.row0, t.row1)..max(t.row0, t.row1)) state.slideTo(5 - r, nf)
                                 }
                             }
-                            // only one barre at a time: while another finger holds one, this finger is an ordinary finger
-                            val barreHeld = touches.values.any { it !== t && it.row0 != it.row1 }
-                            if (t.mode == 1 && barreHeld) t.mode = 0
+                            // only one barre at a time: while the chord or another finger has one, this finger is an ordinary finger
+                            val barreHeld = state.chordHasBarre || touches.values.any { it !== t && it.row0 != it.row1 }
+                            if (t.mode == 1 && barreHeld && t.row0 == t.row1) t.mode = 0
                             var pull = if (slide) abs(dy) else hypot(dx, dy)     // while sliding, only an up/down pull bends
                             if (t.mode == 0 && t.bendFromY == null && state.barreMode && !barreHeld) {
                                 // the first direction decides: up/down = barre, left/right = get ready to bend
@@ -821,7 +807,7 @@ fun Fretboard(state: GuitarState, modifier: Modifier) {
         fun fx(k: Float) = (fretPos(k) - d0) / WINDOW * size.width           // x of fret wire k (0 = nut)
         fun cxOf(f: Int) = (fx(f - 1f) + fx(f.toFloat())) / 2f               // middle of fret f
         fun rrOf(f: Int) = min(rowH * 0.4f, (fx(f.toFloat()) - fx(f - 1f)) * 0.32f)   // finger size follows the fret size
-        drawRect(wood)
+        drawRect(cs.tertiaryContainer)
         for (k in intArrayOf(3, 5, 7, 9, 12, 15, 17, 19, 21)) {
             val cx = cxOf(k)
             if (cx < -60f || cx > size.width + 60f) continue
@@ -867,7 +853,7 @@ fun Fretboard(state: GuitarState, modifier: Modifier) {
         // chord shape: solid when auto-fret is on, hollow guide rings when off
         val ch = state.shownChord
         val cb = state.shownChordBarre
-        val drawChordBarre = ch != null && cb != null && state.autoFret &&
+        val drawChordBarre = ch != null && cb != null && state.autoFret && state.barres.isEmpty() &&
             (cb[1]..cb[2]).all { state.chordOwns(5 - it) }
         if (drawChordBarre && cb != null) capsule(cb[0], cb[1], cb[2], cs.tertiary)
         if (ch != null) for (s in 0..5) {
@@ -937,7 +923,7 @@ fun FretRail(scroll: Float, onScroll: (Float) -> Unit, capo: Int, haptics: Hapti
 
 @Composable
 fun StringsPanel(state: GuitarState, modifier: Modifier) {
-    val wood = woodColor()
+    val board = boardScheme().tertiaryContainer
     val cs = MaterialTheme.colorScheme
     Canvas(modifier.pointerInput(Unit) {
         awaitPointerEventScope {
@@ -979,7 +965,7 @@ fun StringsPanel(state: GuitarState, modifier: Modifier) {
         drawCircle(cs.surfaceContainerLowest, size.height * 0.36f, Offset(size.width * 0.3f, size.height / 2))
         drawCircle(cs.outlineVariant, size.height * 0.36f, Offset(size.width * 0.3f, size.height / 2), style = Stroke(6.dp.toPx()))
         val x0 = 0f; val x1 = size.width * 0.89f
-        drawRoundRect(wood, Offset(size.width * 0.86f, rowH * 0.2f), Size(size.width * 0.08f, size.height - rowH * 0.4f), CornerRadius(8.dp.toPx()))
+        drawRoundRect(board, Offset(size.width * 0.86f, rowH * 0.2f), Size(size.width * 0.08f, size.height - rowH * 0.4f), CornerRadius(8.dp.toPx()))
         for (r in 0..5) {
             val s = 5 - r; val y = (r + 0.5f) * rowH
             val t = (now - state.stamps[s]) / 1e9f

@@ -384,13 +384,8 @@ fun GuitarApp(state: GuitarState) {
                           textMeasurer.measure(label, style = chordTextStyle, maxLines = 1, softWrap = false)
                               .size.width.toDp()
                       } ?: 0.dp) + 16.dp
-                  }.coerceAtLeast(72.dp)
-                  val chordScrollState = rememberScrollState()
-                  LaunchedEffect(n, chordScrollState.maxValue) {
-                      if (n >= 7) chordScrollState.animateScrollTo(chordScrollState.maxValue)
-                  }
-                  Row(Modifier.horizontalScroll(chordScrollState).padding(end = 4.dp),
-                      verticalAlignment = Alignment.CenterVertically,
+                  }.coerceAtLeast(78.dp)
+                  Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
                       horizontalArrangement = Arrangement.spacedBy(gapV.dp)) {
                     state.slots.forEachIndexed { i, (r, q) ->
                         val on = state.sel == i
@@ -411,7 +406,7 @@ fun GuitarApp(state: GuitarState) {
                     }
                     if (state.slots.size < MAX_SLOTS) {
                         Box(
-                            Modifier.size(44.dp).clip(RoundedCornerShape(22.dp))
+                            Modifier.height(44.dp).widthIn(min = 44.dp).clip(RoundedCornerShape(22.dp))
                                 .background(cs.secondaryContainer)
                                 .clickable { state.slots.add(0 to 0); state.requestSelect(state.slots.size - 1, scope); editing = state.slots.size - 1; state.haptics?.click() },
                             contentAlignment = Alignment.Center

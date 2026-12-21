@@ -36,6 +36,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -123,7 +126,7 @@ class GuitarState(private val synth: GuitarSynth, initialSlots: List<Pair<Int, I
     var haptics: Haptics? = null                              // set by the activity
     var barreMode by mutableStateOf(false)                    // barre button: a vertical drag makes a barre (one at a time); sideways then vertical bends
     var muteSlapOnEdge by mutableStateOf(false)               // Mute and Slap live beside the camera cutout instead of under the strings
-    var muteOn by mutableStateOf(false)                       // mute button: strums/plucks come out as dead, rubbing sounds
+    var muteOn by mutableStateOf(false)                       // mute button (held): strums/plucks come out as dead, rubbing sounds
     private val lastDown = BooleanArray(6)                    // direction of each string's last stroke, so repeats alternate down/up
     private val pluckFret = IntArray(6) { -1 }                // fret each string was last plucked at (slides are measured from here)
     private val pluckNanos = LongArray(6)
@@ -282,7 +285,9 @@ class GuitarState(private val synth: GuitarSynth, initialSlots: List<Pair<Int, I
         synth.clap(vel)
     }
     fun audioStatus(): String = synth.status()
-    fun toggleMute() { setMute(!muteOn); haptics?.muteToggle(muteOn) }
+    /** mute is a hold: strums/plucks are dead for as long as the button is held down */
+    fun pressMute() { if (!muteOn) { setMute(true); haptics?.muteToggle(true) } }
+    fun releaseMute() { if (muteOn) { setMute(false); haptics?.muteToggle(false) } }
     fun hitSlap() { slap(); haptics?.slap() }
     fun setMute(on: Boolean) { muteOn = on; if (on) synth.damp() }
     fun pluck(s: Int, vel: Float, delayMs: Float = 0f, down: Boolean? = null) {
@@ -516,7 +521,7 @@ fun EdgeButtons(state: GuitarState) {
         if (bh < 56.dp) { SideEffect { state.muteSlapOnEdge = false }; return@BoxWithConstraints }
         SideEffect { state.muteSlapOnEdge = true }
         StripButton("Mute", state.muteOn, Modifier.offset(4.dp, nTop - gap - bh).size(w, bh),
-            Modifier.clickable(role = Role.Switch) { state.toggleMute() })
+            Modifier.muteHold(state))
         StripButton("Slap", false, Modifier.offset(4.dp, nBot + gap).size(w, bh),
             Modifier.pointerInput(Unit) {
                 detectTapGestures(onPress = {
@@ -530,6 +535,18 @@ fun EdgeButtons(state: GuitarState) {
                 })
             }, pressed = slapPressed)
     }
+}
+
+/** Hold-to-mute gesture: mute is on while a finger is down on the button, off the moment it lifts (or the touch is cancelled). */
+private fun Modifier.muteHold(state: GuitarState): Modifier = this.pointerInput(Unit) {
+    detectTapGestures(onPress = {
+        state.pressMute()
+        try {
+            awaitRelease()
+        } finally {
+            state.releaseMute()
+        }
+    })
 }
 
 @Composable
@@ -592,15 +609,47 @@ private fun ButtonIcon(name: String, color: Color) {
                 line(5.5f, 13f, 9f, 17f, 2.4f)
                 line(2.5f, 8f, 5f, 9f, 1.6f); line(4f, 4f, 6f, 6f, 1.6f); line(8f, 2f, 9f, 3.5f, 1.6f)
             }
-            "Capo" -> {                                  // a clamp with its padded bar and handle
-                line(8f, 4f, 8f, 19f, 4f)
-                line(8f, 4f, 15f, 4f); line(15f, 4f, 15f, 16f); line(15f, 16f, 20f, 22f, 3f)
+            "Capo" -> {                                  // a quick-release capo, side on: jaw + pad, pivot hole, frame leg, lever and latch bar
+                val k = 0.0515f                          // the glyph is drawn on a 512 grid and fitted onto the 24 grid
+                fun fx(x: Float) = (12f + (x - 255f) * k) * u
+                fun fy(y: Float) = (12f + (y - 256f) * k) * u
+                val body = Path().apply {
+                    fillType = PathFillType.EvenOdd
+                    moveTo(fx(93f), fy(130f))
+                    quadraticTo(fx(93f), fy(62f), fx(160f), fy(62f))
+                    lineTo(fx(424f), fy(86f)); quadraticTo(fx(432f), fy(87f), fx(432f), fy(96f))
+                    lineTo(fx(432f), fy(120f)); quadraticTo(fx(432f), fy(130f), fx(422f), fy(131f))
+                    lineTo(fx(212f), fy(132f))
+                    lineTo(fx(190f), fy(265f)); lineTo(fx(125f), fy(445f))
+                    quadraticTo(fx(120f), fy(449f), fx(112f), fy(447f))
+                    lineTo(fx(88f), fy(443f)); quadraticTo(fx(77f), fy(441f), fx(80f), fy(428f))
+                    close()
+                    addOval(Rect(fx(133f), fy(103f), fx(167f), fy(137f)))                          // pivot hole
+                    moveTo(fx(166f), fy(178f)); lineTo(fx(197f), fy(224f)); lineTo(fx(160f), fy(224f)); close()   // notch
+                }
+                val lever = Path().apply {
+                    moveTo(fx(205f), fy(135f)); lineTo(fx(258f), fy(135f)); lineTo(fx(378f), fy(402f))
+                    lineTo(fx(350f), fy(425f)); lineTo(fx(325f), fy(415f)); close()
+                }
+                val bar = Path().apply {
+                    moveTo(fx(262f), fy(205f)); lineTo(fx(380f), fy(180f)); lineTo(fx(386f), fy(190f))
+                    lineTo(fx(386f), fy(218f)); lineTo(fx(378f), fy(223f)); lineTo(fx(300f), fy(250f))
+                    lineTo(fx(285f), fy(235f)); close()
+                }
+                val round = Stroke(0.9f * u, join = StrokeJoin.Round)                         // softens the corners
+                for (shape in listOf(body, lever, bar)) {
+                    drawPath(shape, color)
+                    drawPath(shape, color, style = round)
+                }
+                drawRoundRect(color, Offset(fx(258f), fy(130f)), Size(fx(398f) - fx(258f), fy(160f) - fy(130f)), CornerRadius(1f * u))   // pad under the jaw
+                for (x in floatArrayOf(166f, 186f))                                              // latch pins
+                    drawLine(color, Offset(fx(x), fy(226f)), Offset(fx(x), fy(262f)), 0.8f * u, StrokeCap.Round)
             }
         }
     }
 }
 
-/** Under the strings: Barre (toggle), Mute (toggle: dead/rubbing sounds), Slap (tap to slap the strings). */
+/** Under the strings: Barre (toggle), Mute (hold: dead/rubbing sounds while held), Slap (tap to slap the strings). */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ControlStrip(state: GuitarState, modifier: Modifier) {
@@ -610,7 +659,7 @@ fun ControlStrip(state: GuitarState, modifier: Modifier) {
             Modifier.clickable(role = Role.Switch) { state.barreMode = !state.barreMode; state.haptics?.toggle(state.barreMode) })
         if (!state.muteSlapOnEdge) {
             StripButton("Mute", state.muteOn, Modifier.weight(1f).fillMaxHeight(),
-                Modifier.clickable(role = Role.Switch) { state.toggleMute() })
+                Modifier.muteHold(state))
             StripButton("Slap", false, Modifier.weight(1f).fillMaxHeight(),
                 Modifier.pointerInput(Unit) {
                     detectTapGestures(onPress = {

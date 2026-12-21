@@ -383,7 +383,7 @@ fun GuitarApp(state: GuitarState) {
                           textMeasurer.measure(label, style = chordTextStyle, maxLines = 1, softWrap = false)
                               .size.width.toDp()
                       } ?: 0.dp) + 16.dp
-                  }.coerceAtLeast(78.dp)
+                  }.coerceAtLeast(72.dp)
                   val chordScrollState = rememberScrollState()
                   LaunchedEffect(n, chordScrollState.maxValue) {
                       if (n >= 7) chordScrollState.animateScrollTo(chordScrollState.maxValue)

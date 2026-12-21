@@ -1,5 +1,5 @@
 # nylon-geetar
 
-vibecoded material 3 (expressive?) guitar app
+hopefully the best vibecoded material 3 (expressive?) guitar app for android
 
-dont wanna bother reuploading releases. go to actions > select newest then download the .zip file on the bottom. apk is inside
+<img width="2404" height="1080" alt="image" src="https://github.com/user-attachments/assets/1111b441-80eb-4b4a-977e-b77386c48d24" />

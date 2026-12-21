@@ -331,7 +331,7 @@ fun NylonTheme(content: @Composable () -> Unit) {
 
 /**
  * Colours for the fretboard and bridge. The board is dark in both light and dark mode (the strings are pale), so it
- * takes its roles from the dark scheme: tertiaryContainer for the board, and the matching accents for what sits on it.
+ * takes its roles from the dark scheme.
  */
 @Composable
 private fun boardScheme(): ColorScheme {
@@ -807,7 +807,7 @@ fun Fretboard(state: GuitarState, modifier: Modifier) {
         fun fx(k: Float) = (fretPos(k) - d0) / WINDOW * size.width           // x of fret wire k (0 = nut)
         fun cxOf(f: Int) = (fx(f - 1f) + fx(f.toFloat())) / 2f               // middle of fret f
         fun rrOf(f: Int) = min(rowH * 0.4f, (fx(f.toFloat()) - fx(f - 1f)) * 0.32f)   // finger size follows the fret size
-        drawRect(cs.tertiaryContainer)
+        drawRect(cs.surfaceContainerHigh)
         for (k in intArrayOf(3, 5, 7, 9, 12, 15, 17, 19, 21)) {
             val cx = cxOf(k)
             if (cx < -60f || cx > size.width + 60f) continue
@@ -923,8 +923,7 @@ fun FretRail(scroll: Float, onScroll: (Float) -> Unit, capo: Int, haptics: Hapti
 
 @Composable
 fun StringsPanel(state: GuitarState, modifier: Modifier) {
-    val board = boardScheme().tertiaryContainer
-    val cs = MaterialTheme.colorScheme
+    val cs = boardScheme()
     Canvas(modifier.pointerInput(Unit) {
         awaitPointerEventScope {
             val lastRow = HashMap<PointerId, Int>()
@@ -965,7 +964,7 @@ fun StringsPanel(state: GuitarState, modifier: Modifier) {
         drawCircle(cs.surfaceContainerLowest, size.height * 0.36f, Offset(size.width * 0.3f, size.height / 2))
         drawCircle(cs.outlineVariant, size.height * 0.36f, Offset(size.width * 0.3f, size.height / 2), style = Stroke(6.dp.toPx()))
         val x0 = 0f; val x1 = size.width * 0.89f
-        drawRoundRect(board, Offset(size.width * 0.86f, rowH * 0.2f), Size(size.width * 0.08f, size.height - rowH * 0.4f), CornerRadius(8.dp.toPx()))
+        drawRoundRect(cs.outlineVariant, Offset(size.width * 0.86f, rowH * 0.2f), Size(size.width * 0.08f, size.height - rowH * 0.4f), CornerRadius(8.dp.toPx()))
         for (r in 0..5) {
             val s = 5 - r; val y = (r + 0.5f) * rowH
             val t = (now - state.stamps[s]) / 1e9f

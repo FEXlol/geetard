@@ -48,6 +48,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.unit.sp
@@ -383,9 +384,10 @@ fun GuitarApp(state: GuitarState) {
                       horizontalArrangement = Arrangement.spacedBy(gapV.dp)) {
                     state.slots.forEachIndexed { i, (r, q) ->
                         val on = state.sel == i
+                        val cornerRadius = expressiveButtonCornerRadius(on)
                         Box(
                             Modifier.width(slotW).height(44.dp)
-                                .clip(RoundedCornerShape(if (on) 14.dp else 22.dp))
+                                .clip(RoundedCornerShape(cornerRadius))
                                 .background(if (on) cs.primary else cs.secondaryContainer)
                                 .combinedClickable(
                                     onClick = { state.requestSelect(if (on) -1 else i, scope); if (on) state.haptics?.chordOff() else state.haptics?.chordSelect() },
@@ -510,6 +512,19 @@ fun EdgeButtons(state: GuitarState) {
 }
 
 @Composable
+private fun expressiveButtonCornerRadius(selected: Boolean): Dp {
+    val cornerRadius by animateDpAsState(
+        targetValue = if (selected) 14.dp else 22.dp,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "buttonCornerRadius"
+    )
+    return cornerRadius
+}
+
+@Composable
 private fun StripButton(
     text: String,
     on: Boolean,
@@ -520,14 +535,7 @@ private fun StripButton(
 ) {
     val cs = MaterialTheme.colorScheme
     val selected = on || pressed
-    val cornerRadius by animateDpAsState(
-        targetValue = if (selected) 14.dp else 22.dp,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMediumLow
-        ),
-        label = "controlButtonCornerRadius"
-    )
+    val cornerRadius = expressiveButtonCornerRadius(selected)
     Box(modifier.clip(RoundedCornerShape(cornerRadius))
         .background(if (selected) cs.primary else cs.secondaryContainer).then(gesture),
         contentAlignment = Alignment.Center) {

@@ -43,6 +43,8 @@ import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -514,7 +516,7 @@ fun EdgeButtons(state: GuitarState) {
         if (bh < 56.dp) { SideEffect { state.muteSlapOnEdge = false }; return@BoxWithConstraints }
         SideEffect { state.muteSlapOnEdge = true }
         StripButton("Mute", state.muteOn, Modifier.offset(4.dp, nTop - gap - bh).size(w, bh),
-            Modifier.clickable(role = Role.Switch) { state.toggleMute() }, vertical = true)
+            Modifier.clickable(role = Role.Switch) { state.toggleMute() })
         StripButton("Slap", false, Modifier.offset(4.dp, nBot + gap).size(w, bh),
             Modifier.pointerInput(Unit) {
                 detectTapGestures(onPress = {
@@ -526,7 +528,7 @@ fun EdgeButtons(state: GuitarState) {
                         slapPressed = false
                     }
                 })
-            }, vertical = true, pressed = slapPressed)
+            }, pressed = slapPressed)
     }
 }
 
@@ -549,18 +551,52 @@ private fun StripButton(
     on: Boolean,
     modifier: Modifier,
     gesture: Modifier,
-    vertical: Boolean = false,
     pressed: Boolean = false
 ) {
     val cs = MaterialTheme.colorScheme
     val selected = on || pressed
     val cornerRadius = expressiveButtonCornerRadius(selected)
     Box(modifier.clip(RoundedCornerShape(cornerRadius))
-        .background(if (selected) cs.primary else cs.secondaryContainer).then(gesture),
+        .background(if (selected) cs.primary else cs.secondaryContainer).then(gesture)
+        .semantics { contentDescription = text },              // screen readers still hear the name
         contentAlignment = Alignment.Center) {
-        Text(text, if (vertical) Modifier.wrapContentSize(unbounded = true).rotate(-90f) else Modifier,
-            style = MaterialTheme.typography.labelLarge, fontSize = 12.sp, maxLines = 1, softWrap = false,
-            color = if (selected) cs.onPrimary else cs.onSecondaryContainer)
+        ButtonIcon(text, if (selected) cs.onPrimary else cs.onSecondaryContainer)
+    }
+}
+
+/** Icons for the Barre, Mute, Slap and Capo buttons, drawn on a 24 x 24 grid. */
+@Composable
+private fun ButtonIcon(name: String, color: Color) {
+    Canvas(Modifier.size(24.dp)) {
+        val u = size.width / 24f
+        fun line(x0: Float, y0: Float, x1: Float, y1: Float, w: Float = 2f) =
+            drawLine(color, Offset(x0 * u, y0 * u), Offset(x1 * u, y1 * u), w * u, StrokeCap.Round)
+        when (name) {
+            "Barre" -> {                                 // one finger laid across the strings
+                for (y in floatArrayOf(6f, 12f, 18f)) line(3f, y, 21f, y, 1.6f)
+                line(12f, 4f, 12f, 20f, 6f)
+            }
+            "Mute" -> {                                  // a vibrating string, struck through
+                val wave = Path().apply {
+                    moveTo(3 * u, 12 * u)
+                    quadraticTo(7.5f * u, 3 * u, 12 * u, 12 * u)
+                    quadraticTo(16.5f * u, 21 * u, 21 * u, 12 * u)
+                }
+                drawPath(wave, color, style = Stroke(2 * u, cap = StrokeCap.Round))
+                line(5f, 20f, 19f, 4f)
+            }
+            "Slap" -> {                                  // an open hand with impact marks
+                line(9f, 7f, 9f, 14f, 2.4f); line(12f, 5.5f, 12f, 14f, 2.4f)
+                line(15f, 6f, 15f, 14f, 2.4f); line(18f, 8f, 18f, 15f, 2.4f)
+                drawRoundRect(color, Offset(7.8f * u, 12 * u), Size(11.4f * u, 9 * u), CornerRadius(4.5f * u))
+                line(5.5f, 13f, 9f, 17f, 2.4f)
+                line(2.5f, 8f, 5f, 9f, 1.6f); line(4f, 4f, 6f, 6f, 1.6f); line(8f, 2f, 9f, 3.5f, 1.6f)
+            }
+            "Capo" -> {                                  // a clamp with its padded bar and handle
+                line(8f, 4f, 8f, 19f, 4f)
+                line(8f, 4f, 15f, 4f); line(15f, 4f, 15f, 16f); line(15f, 16f, 20f, 22f, 3f)
+            }
+        }
     }
 }
 

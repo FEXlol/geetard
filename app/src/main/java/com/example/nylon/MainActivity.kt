@@ -391,6 +391,7 @@ fun GuitarApp(state: GuitarState) {
                   val naturalWidth = slotW * n.toFloat() +
                       (if (showAdd) 48.dp else 0.dp) + gapV.dp * itemGaps.toFloat()
                   val rowWidth = maxOf(maxWidth, naturalWidth)
+                  val contentFits = naturalWidth <= maxWidth
                   val chordScrollState = rememberScrollState()
                   LaunchedEffect(n, chordScrollState.maxValue) {
                       if (n >= 7) chordScrollState.animateScrollTo(chordScrollState.maxValue)
@@ -398,8 +399,7 @@ fun GuitarApp(state: GuitarState) {
                   Row(
                       Modifier.horizontalScroll(chordScrollState).width(rowWidth),
                       verticalAlignment = Alignment.CenterVertically,
-                      horizontalArrangement = if (n >= 7 && naturalWidth <= maxWidth) Arrangement.SpaceBetween
-                          else Arrangement.spacedBy(gapV.dp)) {
+                      horizontalArrangement = Arrangement.spacedBy(gapV.dp)) {
                     state.slots.forEachIndexed { i, (r, q) ->
                         val on = state.sel == i
                         val cornerRadius = expressiveButtonCornerRadius(on)
@@ -418,6 +418,7 @@ fun GuitarApp(state: GuitarState) {
                         }
                     }
                     if (showAdd) {
+                        if (n > 0 && contentFits) Spacer(Modifier.weight(1f))
                         Box(
                             Modifier.padding(end = 4.dp).size(44.dp).clip(RoundedCornerShape(22.dp))
                                 .background(cs.secondaryContainer)

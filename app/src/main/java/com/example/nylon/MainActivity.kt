@@ -23,6 +23,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.ViewCompat
+import kotlinx.coroutines.delay
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -110,6 +115,7 @@ class GuitarState(private val synth: GuitarSynth, initialSlots: List<Pair<Int, I
     var capo by mutableIntStateOf(0)                          // capo fret (0 = none): every string's "open" note is at this fret
     var haptics: Haptics? = null                              // set by the activity
     var barreMode by mutableStateOf(false)                    // barre button: dragging across strings makes a barre (otherwise a drag bends)
+    var muteSlapOnEdge by mutableStateOf(false)               // Mute and Slap live beside the camera cutout instead of under the strings
     var muteOn by mutableStateOf(false)                       // mute button: strums/plucks come out as dead, rubbing sounds
     private val lastDown = BooleanArray(6)                    // direction of each string's last stroke, so repeats alternate down/up
     private val pluckFret = IntArray(6) { -1 }                // fret each string was last plucked at (slides are measured from here)
@@ -243,8 +249,15 @@ class GuitarState(private val synth: GuitarSynth, initialSlots: List<Pair<Int, I
     }
     /** a finger slid to [fretIn] on string [s]: the note that is ringing carries on at the new pitch (no new pluck).
      *  Only when there is nothing left to carry (dead, too far away to sound natural, muted) is a new note played. */
+    private val lastSlideNanos = LongArray(6)
     fun slideTo(s: Int, fretIn: Int, vel: Float = 0.6f) {
         val fret = max(fretIn, capo)
+        if (s <= 3) {                                       // a finger sliding on a wound string squeaks (faster slide = busier squeak)
+            val now = System.nanoTime()
+            val dt = ((now - lastSlideNanos[s]) / 1e6f).coerceAtLeast(8f)
+            lastSlideNanos[s] = now
+            synth.squeak(s, (1000f / dt / 22f).coerceIn(0.12f, 1f), (dt * 1.3f).coerceIn(45f, 150f))
+        }
         val base = pluckFret[s]
         val age = (System.nanoTime() - pluckNanos[s]) / 1e9
         if (muteOn || base < 0 || age > 2.5 || abs(fret - base) > 7) { playAt(s, fret, vel, 0f, true); return }
@@ -266,6 +279,8 @@ class GuitarState(private val synth: GuitarSynth, initialSlots: List<Pair<Int, I
         synth.clap(vel)
     }
     fun audioStatus(): String = synth.status()
+    fun toggleMute() { setMute(!muteOn); haptics?.muteToggle(muteOn) }
+    fun hitSlap() { slap(); haptics?.slap() }
     fun setMute(on: Boolean) { muteOn = on; if (on) synth.damp() }
     fun pluck(s: Int, vel: Float, delayMs: Float = 0f, down: Boolean? = null) {
         val f = effective(s)
@@ -349,6 +364,7 @@ fun GuitarApp(state: GuitarState) {
     }
 
     Surface(Modifier.fillMaxSize(), color = cs.surface) {
+        EdgeButtons(state)
         Column(
             Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout)
                 .padding(horizontal = 18.dp, vertical = 10.dp)           // keeps the buttons clear of rounded screen corners
@@ -445,12 +461,53 @@ fun GuitarApp(state: GuitarState) {
     }
 }
 
+/**
+ * Mute above and Slap below the camera cutout, in the empty strip beside it on the left edge.
+ * If there is no cutout on the left (or no room), they stay in the strip under the strings instead.
+ */
 @Composable
-private fun StripButton(text: String, on: Boolean, modifier: Modifier, gesture: Modifier) {
+fun EdgeButtons(state: GuitarState) {
+    val view = LocalView.current
+    val density = LocalDensity.current
+    val leftPx = WindowInsets.displayCutout.getLeft(density, androidx.compose.ui.unit.LayoutDirection.Ltr)
+    var notch by remember { mutableStateOf<android.graphics.Rect?>(null) }
+    LaunchedEffect(view, leftPx) {
+        var tries = 0
+        while (tries < 25) {
+            val r = ViewCompat.getRootWindowInsets(view)?.displayCutout?.boundingRectLeft
+            if (r != null && !r.isEmpty) { notch = r; return@LaunchedEffect }
+            tries++; delay(120)
+        }
+        notch = null
+    }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val n = notch
+        val leftDp = with(density) { leftPx.toDp() }
+        val hDp = maxHeight
+        if (n == null || leftDp < 14.dp) { SideEffect { state.muteSlapOnEdge = false }; return@BoxWithConstraints }
+        val w = leftDp + 10.dp                                       // a little over the cutout strip so it is easy to hit
+        val gap = 8.dp
+        val corner = 28.dp                                           // the screen's rounded corners
+        val nTop = with(density) { n.top.toDp() }; val nBot = with(density) { n.bottom.toDp() }
+        val topRoom = nTop - gap - corner
+        val botRoom = hDp - corner - (nBot + gap)
+        val bh = min(120.dp.value, min(topRoom.value, botRoom.value)).dp
+        if (bh < 56.dp) { SideEffect { state.muteSlapOnEdge = false }; return@BoxWithConstraints }
+        SideEffect { state.muteSlapOnEdge = true }
+        StripButton("Mute", state.muteOn, Modifier.offset(4.dp, nTop - gap - bh).size(w, bh),
+            Modifier.clickable(role = Role.Switch) { state.toggleMute() }, vertical = true)
+        StripButton("Slap", false, Modifier.offset(4.dp, nBot + gap).size(w, bh),
+            Modifier.pointerInput(Unit) { detectTapGestures(onPress = { state.hitSlap() }) }, vertical = true)
+    }
+}
+
+@Composable
+private fun StripButton(text: String, on: Boolean, modifier: Modifier, gesture: Modifier, vertical: Boolean = false) {
     val cs = MaterialTheme.colorScheme
     Box(modifier.clip(RoundedCornerShape(18.dp)).background(if (on) cs.primary else cs.secondaryContainer).then(gesture),
         contentAlignment = Alignment.Center) {
-        Text(text, style = MaterialTheme.typography.labelLarge, fontSize = 12.sp, maxLines = 1, softWrap = false,
+        Text(text, if (vertical) Modifier.wrapContentSize(unbounded = true).rotate(-90f) else Modifier,
+            style = MaterialTheme.typography.labelLarge, fontSize = 12.sp, maxLines = 1, softWrap = false,
             color = if (on) cs.onPrimary else cs.onSecondaryContainer)
     }
 }
@@ -462,10 +519,12 @@ fun ControlStrip(state: GuitarState, modifier: Modifier) {
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         StripButton("Barre", state.barreMode, Modifier.weight(1f).fillMaxHeight(),
             Modifier.clickable(role = Role.Switch) { state.barreMode = !state.barreMode; state.haptics?.toggle(state.barreMode) })
-        StripButton("Mute", state.muteOn, Modifier.weight(1f).fillMaxHeight(),
-            Modifier.clickable(role = Role.Switch) { state.setMute(!state.muteOn); state.haptics?.muteToggle(state.muteOn) })
-        StripButton("Slap", false, Modifier.weight(1f).fillMaxHeight(),
-            Modifier.pointerInput(Unit) { detectTapGestures(onPress = { state.slap(); state.haptics?.slap() }) })
+        if (!state.muteSlapOnEdge) {
+            StripButton("Mute", state.muteOn, Modifier.weight(1f).fillMaxHeight(),
+                Modifier.clickable(role = Role.Switch) { state.toggleMute() })
+            StripButton("Slap", false, Modifier.weight(1f).fillMaxHeight(),
+                Modifier.pointerInput(Unit) { detectTapGestures(onPress = { state.hitSlap() }) })
+        }
         // tap = put the capo on (at the first fret you can see) or take it off; drag the bar on the neck to move it
         StripButton("Capo", state.capo > 0, Modifier.weight(1f).fillMaxHeight(),
             Modifier.clickable {

@@ -87,7 +87,8 @@ fun fretAt(d: Float): Float = -12f * ln(1f - d.coerceAtMost(0.99f)) / ln(2f)
 val WINDOW = fretPos(NUT_FRETS)
 /** how far the neck can scroll (in fret units) so the last fret ends at the right edge */
 val MAX_SCROLL = fretAt(fretPos(TOTAL.toFloat()) - WINDOW)
-const val MAX_SLOTS = 24    // chord buttons at the top (6 are shown at once, the rest scroll)
+const val MAX_SLOTS = 24    // chord buttons at the top
+const val MIN_SLOT_DP = 66  // narrowest a chord button gets squeezed to (fits "A#maj7" at full text size)
 val NOTES = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 
 val DEFAULT_SLOTS = listOf(4 to 1, 9 to 1, 11 to 2, 0 to 0, 7 to 0, 2 to 0)   // Em Am B7 C G D
@@ -370,18 +371,22 @@ fun GuitarApp(state: GuitarState) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(state.chordName(), Modifier.width(64.dp), style = MaterialTheme.typography.titleLarge, color = cs.primary)
                 BoxWithConstraints(Modifier.weight(1f)) {
-                  // all chord buttons share one width: full size up to 6, then they squeeze together to fit
-                  // (down to 34dp, past that the row scrolls). Text shrinks with them.
+                  // All chord buttons share one width: full size up to 6, then they squeeze together to fit, but never
+                  // narrower than MIN_SLOT_DP (so they stay rectangular and the text never has to shrink); past that
+                  // the row scrolls. Everything is worked out in whole pixels, so the + can never be clipped.
                   val n = state.slots.size
-                  val gapV = if (n > 8) 4f else 8f
-                  val plusV = if (n < MAX_SLOTS) 44f + gapV else 0f
-                  val sixV = (maxWidth.value - 8f * 5) / 6f
-                  val fitV = if (n == 0) sixV else (maxWidth.value - plusV - gapV * (n - 1)) / n
-                  val slotWv = fitV.coerceIn(minOf(34f, sixV), sixV)
-                  val slotW = slotWv.dp
-                  val chordFont = (16f * slotWv / 78f).coerceIn(9f, 16f).sp
+                  val gapDp = if (n > 8) 4.dp else 8.dp
+                  val gapPx = with(LocalDensity.current) { gapDp.roundToPx() }
+                  val plusPx = with(LocalDensity.current) { 44.dp.roundToPx() }
+                  val minPx = with(LocalDensity.current) { MIN_SLOT_DP.dp.roundToPx() }
+                  val sixPx = (constraints.maxWidth - gapPx * 5) / 6
+                  val showPlus = n < MAX_SLOTS
+                  val availPx = constraints.maxWidth - (if (showPlus) plusPx + gapPx else 0)
+                  val fitPx = if (n == 0) sixPx else (availPx - gapPx * (n - 1)) / n
+                  val slotPx = fitPx.coerceIn(minOf(minPx, sixPx), sixPx)
+                  val slotW = with(LocalDensity.current) { slotPx.toDp() }
                   Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
-                      horizontalArrangement = Arrangement.spacedBy(gapV.dp)) {
+                      horizontalArrangement = Arrangement.spacedBy(gapDp)) {
                     state.slots.forEachIndexed { i, (r, q) ->
                         val on = state.sel == i
                         val cornerRadius = expressiveButtonCornerRadius(on)
@@ -395,13 +400,13 @@ fun GuitarApp(state: GuitarState) {
                             contentAlignment = Alignment.Center
                         ) {
                             Text(NOTES[r] + (if (q == 0) "" else ChordFinder.QUALITIES[q].first),
-                                style = MaterialTheme.typography.titleMedium, fontSize = chordFont, maxLines = 1, softWrap = false,
+                                style = MaterialTheme.typography.titleMedium, maxLines = 1, softWrap = false,
                                 color = if (on) cs.onPrimary else cs.onSecondaryContainer)
                         }
                     }
                     if (state.slots.size < MAX_SLOTS) {
                         Box(
-                            Modifier.height(44.dp).widthIn(min = 44.dp).clip(RoundedCornerShape(22.dp))
+                            Modifier.size(44.dp).clip(RoundedCornerShape(22.dp))
                                 .background(cs.secondaryContainer)
                                 .clickable { state.slots.add(0 to 0); state.requestSelect(state.slots.size - 1, scope); editing = state.slots.size - 1; state.haptics?.click() },
                             contentAlignment = Alignment.Center

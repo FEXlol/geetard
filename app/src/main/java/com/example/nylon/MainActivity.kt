@@ -26,6 +26,9 @@ import androidx.compose.animation.core.spring
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.foundation.ScrollState
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -463,7 +466,8 @@ fun GuitarApp(state: GuitarState) {
                   val fitPx = if (n == 0) sixPx else (availPx - gapPx * (n - 1)) / n
                   val slotPx = fitPx.coerceIn(minOf(minPx, sixPx), sixPx)
                   val slotW = with(LocalDensity.current) { slotPx.toDp() }
-                  Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
+                  val chordScroll = rememberScrollState()
+                  Row(Modifier.scrollEdgeShadow(chordScroll).horizontalScroll(chordScroll), verticalAlignment = Alignment.CenterVertically,
                       horizontalArrangement = Arrangement.spacedBy(gapDp)) {
                     state.slots.forEachIndexed { i, (r, q) ->
                         val on = state.sel == i
@@ -594,6 +598,26 @@ fun EdgeButtons(state: GuitarState) {
             }, pressed = slapPressed)
     }
 }
+
+/** A soft shadow on whichever edge has more content hidden behind it, so a scrolling row or column does not look cut off.
+ *  Put it BEFORE horizontalScroll / verticalScroll in the modifier chain. */
+private fun Modifier.scrollEdgeShadow(state: ScrollState, vertical: Boolean = false, depth: Dp = 14.dp, alpha: Float = 0.28f): Modifier =
+    this.drawWithContent {
+        drawContent()
+        val d = depth.toPx()
+        val shade = Color.Black.copy(alpha = alpha)
+        val more = state.value < state.maxValue
+        val less = state.value > 0
+        if (vertical) {
+            if (less) drawRect(Brush.verticalGradient(listOf(shade, Color.Transparent), 0f, d), size = Size(size.width, d))
+            if (more) drawRect(Brush.verticalGradient(listOf(Color.Transparent, shade), size.height - d, size.height),
+                topLeft = Offset(0f, size.height - d), size = Size(size.width, d))
+        } else {
+            if (less) drawRect(Brush.horizontalGradient(listOf(shade, Color.Transparent), 0f, d), size = Size(d, size.height))
+            if (more) drawRect(Brush.horizontalGradient(listOf(Color.Transparent, shade), size.width - d, size.width),
+                topLeft = Offset(size.width - d, 0f), size = Size(d, size.height))
+        }
+    }
 
 /** Hold-to-mute gesture: mute is on while a finger is down on the button, off the moment it lifts (or the touch is cancelled). */
 private fun Modifier.muteHold(state: GuitarState): Modifier = this.pointerInput(Unit) {
@@ -821,7 +845,8 @@ fun ChordEditDialog(root: Int, quality: Int, onPick: (Int, Int) -> Unit, onRemov
         confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
         dismissButton = { TextButton(onClick = onRemove) { Text("Remove chord", color = MaterialTheme.colorScheme.error) } },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val dialogScroll = rememberScrollState()
+            Column(Modifier.scrollEdgeShadow(dialogScroll, vertical = true).verticalScroll(dialogScroll), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Root", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     NOTES.forEachIndexed { i, n -> FilterChip(selected = root == i, onClick = { onPick(i, quality) }, label = { Text(n) }) }
@@ -1307,7 +1332,8 @@ private fun ElectricSection(state: GuitarState) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SettingsCard("Guitar") {
                 // one line, neck on the left and bridge on the right, like the pickups on the guitar (scrolls if it doesn't fit)
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val pickupScroll = rememberScrollState()
+                Row(Modifier.scrollEdgeShadow(pickupScroll).horizontalScroll(pickupScroll), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (i in PICKUPS.indices.reversed())
                         FilterChip(selected = a.pickup == i, onClick = { state.changeAmp(a.copy(pickup = i)); state.haptics?.tick(0.45f) },
                             label = { Text(PICKUPS[i]) })
@@ -1340,7 +1366,8 @@ private fun ElectricSection(state: GuitarState) {
 fun TuningSheet(state: GuitarState, onDismiss: () -> Unit) {
     fun setAll(vararg o: Int) { for (i in 0..5) state.offsets[i] = o[i] }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.padding(horizontal = 24.dp).verticalScroll(rememberScrollState()),
+        val sheetScroll = rememberScrollState()
+        Column(Modifier.scrollEdgeShadow(sheetScroll, vertical = true).padding(horizontal = 24.dp).verticalScroll(sheetScroll),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Settings", style = MaterialTheme.typography.headlineSmall)
             if (state.electric) ElectricSection(state)
@@ -1388,7 +1415,7 @@ fun TuningSheet(state: GuitarState, onDismiss: () -> Unit) {
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     SettingsCard("Strings") {
-                        for (s in 0..5) {
+                        for (s in 5 downTo 0) {                                   // string 1 (high E) first, like the fretboard
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("String ${6 - s}", Modifier.weight(1f), maxLines = 1)
                                 FilledTonalIconButton(modifier = Modifier.size(40.dp), onClick = { state.offsets[s] = state.offsets[s] - 1; state.haptics?.tick(0.45f) }) { Text("−") }

@@ -1296,51 +1296,63 @@ fun TuningSheet(state: GuitarState, onDismiss: () -> Unit) {
         Column(Modifier.padding(horizontal = 24.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Settings", style = MaterialTheme.typography.headlineSmall)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Auto-fret chosen chord")
-                    Text("Off = just shows hollow guide rings and you place your own fingers",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Switch(checked = state.autoFret, onCheckedChange = { state.autoFret = it; state.haptics?.toggle(it) })
-            }
-
             if (state.electric) ElectricSection(state)
 
-            Text("Tuning", style = MaterialTheme.typography.titleMedium)
-            Text("Tune whole guitar to (low string note)", style = MaterialTheme.typography.labelLarge)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                for (n in NOTES.indices) {
-                    val off = Math.floorMod(n - 4 + 6, 12) - 6        // semitones relative to E; E = standard
-                    FilterChip(selected = state.offsets.all { it == off }, onClick = { setAll(off, off, off, off, off, off); state.haptics?.tick(0.45f) },
-                        label = { Text(NOTES[n]) })
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SettingsCard("Playing") {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Auto-fret chosen chord")
+                                Text("Off = just shows hollow guide rings and you place your own fingers",
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Switch(checked = state.autoFret, onCheckedChange = { state.autoFret = it; state.haptics?.toggle(it) })
+                        }
+                    }
+                    SettingsCard("Tuning") {
+                        Text("Tune whole guitar to (low string note)", style = MaterialTheme.typography.labelLarge)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            for (n in NOTES.indices) {
+                                val off = Math.floorMod(n - 4 + 6, 12) - 6        // semitones relative to E; E = standard
+                                FilterChip(selected = state.offsets.all { it == off }, onClick = { setAll(off, off, off, off, off, off); state.haptics?.tick(0.45f) },
+                                    label = { Text(NOTES[n]) })
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text("Presets", style = MaterialTheme.typography.labelLarge)
+                        val presets = listOf(                                    // name to per-string offsets in semitones from standard (low string first)
+                            "Drop D" to intArrayOf(-2, 0, 0, 0, 0, 0),             // D A D G B E
+                            "Drop Db" to intArrayOf(-3, -1, -1, -1, -1, -1),       // Db Ab Db Gb Bb Eb
+                            "Drop C" to intArrayOf(-4, -2, -2, -2, -2, -2),        // C G C F A D
+                            "DADGAD" to intArrayOf(-2, 0, 0, 0, -2, -2),           // D A D G A D
+                            "Open G" to intArrayOf(-2, -2, 0, 0, 0, -2),           // D G D G B D
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            for ((name, o) in presets) {
+                                FilledTonalButton(onClick = { setAll(*o); state.haptics?.tick(0.45f) }) { Text(name) }
+                            }
+                        }
+                        SliderRow("Fine tune", state.cents, -50f..50f, "%+.0f cents") { v ->
+                            if (floor(v / 5f) != floor(state.cents / 5f)) state.haptics?.tick(0.3f)
+                            state.cents = v
+                        }
+                    }
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SettingsCard("Strings") {
+                        for (s in 0..5) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("String ${6 - s}", Modifier.width(72.dp))
+                                FilledTonalIconButton(onClick = { state.offsets[s] = state.offsets[s] - 1; state.haptics?.tick(0.45f) }) { Text("−") }
+                                Text(state.name(s), Modifier.width(40.dp), style = MaterialTheme.typography.titleLarge)
+                                FilledTonalIconButton(onClick = { state.offsets[s] = state.offsets[s] + 1; state.haptics?.tick(0.45f) }) { Text("+") }
+                                FilledIconButton(onClick = { state.playAt(s, 0, 0.8f, ignoreCapo = true); state.haptics?.stringTap(s, 0.8f) }) { Text("▶") }
+                            }
+                        }
+                    }
                 }
             }
-            Text("Presets", style = MaterialTheme.typography.labelLarge)
-            val presets = listOf(                                    // name to per-string offsets in semitones from standard (low string first)
-                "Drop D" to intArrayOf(-2, 0, 0, 0, 0, 0),             // D A D G B E
-                "Drop Db" to intArrayOf(-3, -1, -1, -1, -1, -1),       // Db Ab Db Gb Bb Eb
-                "Drop C" to intArrayOf(-4, -2, -2, -2, -2, -2),        // C G C F A D
-                "DADGAD" to intArrayOf(-2, 0, 0, 0, -2, -2),           // D A D G A D
-                "Open G" to intArrayOf(-2, -2, 0, 0, 0, -2),           // D G D G B D
-            )
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                for ((name, o) in presets) {
-                    FilledTonalButton(onClick = { setAll(*o); state.haptics?.tick(0.45f) }) { Text(name) }
-                }
-            }
-            Text("Strings", style = MaterialTheme.typography.labelLarge)
-            for (s in 0..5) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("String ${6 - s}", Modifier.width(72.dp))
-                    FilledTonalIconButton(onClick = { state.offsets[s] = state.offsets[s] - 1; state.haptics?.tick(0.45f) }) { Text("−") }
-                    Text(state.name(s), Modifier.width(40.dp), style = MaterialTheme.typography.titleLarge)
-                    FilledTonalIconButton(onClick = { state.offsets[s] = state.offsets[s] + 1; state.haptics?.tick(0.45f) }) { Text("+") }
-                    FilledIconButton(onClick = { state.playAt(s, 0, 0.8f, ignoreCapo = true); state.haptics?.stringTap(s, 0.8f) }) { Text("▶") }
-                }
-            }
-            Text("Fine tune: ${"%+.0f".format(state.cents)} cents", style = MaterialTheme.typography.labelLarge)
-            Slider(value = state.cents, onValueChange = { v -> if (floor(v / 5f) != floor(state.cents / 5f)) state.haptics?.tick(0.3f); state.cents = v }, valueRange = -50f..50f)
             Text(state.audioStatus(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(24.dp))
         }

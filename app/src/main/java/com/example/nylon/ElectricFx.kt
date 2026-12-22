@@ -116,18 +116,20 @@ class ElectricFx(private val sr: Int) {
 
         hpY = hpK * (hpY + x - hpX); hpX = x
         var wet = x
-        if (s.drive > 0f) {                                 // overdrive: soft, slightly lopsided clipping
-            val g = 1f + 25f * s.drive * s.drive
-            val y = (tanh(g * hpY + 0.2f) - 0.1974f) * 0.55f / tanh(g * 0.35f)
-            val m = minOf(1f, s.drive * 4f)
-            wet += (y * 0.6f - wet) * m
+        if (s.drive > 0f) {
+            // OVERDRIVE: gentle tube-style saturation, at most ~8x gain, slightly lopsided. The clean signal is
+            // blended back in, so picking dynamics and the attack survive; turn the volume down and it cleans up.
+            val g = 1f + 7f * s.drive * s.drive
+            val y = (tanh(g * hpY + 0.15f) - 0.1489f) * 0.33f / tanh(g * 0.3f)
+            wet += (y - wet) * minOf(1f, s.drive * 3f) * (1f - 0.35f * s.drive)
         }
-        if (s.distortion > 0f) {                            // distortion: far more gain, harder knee
-            val g = 4f + 150f * s.distortion * s.distortion
+        if (s.distortion > 0f) {
+            // DISTORTION: much more gain into a hard, symmetric clip. Flat, compressed and sustained, with no
+            // dynamics left; 100% is a heavy rock tone rather than a fuzz wall.
+            val g = 2f + 23f * s.distortion * s.distortion
             val z = g * (if (s.drive > 0f) wet else hpY)
-            val y = (z / sqrt(sqrt(1f + z * z * z * z))) * 0.3f
-            val m = minOf(1f, s.distortion * 4f)
-            wet += (y - wet) * m
+            val y = z / (1f + abs(z) * abs(z) * abs(z)).pow(1f / 3f) * 0.2f
+            wet += (y - wet) * minOf(1f, s.distortion * 4f)
         }
         val dirt = minOf(1f, maxOf(s.drive, s.distortion) * 4f)
         val cab = cab2.run(cab1.run(wet))                   // a speaker cabinet takes the fizz off

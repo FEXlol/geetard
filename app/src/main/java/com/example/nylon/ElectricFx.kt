@@ -105,6 +105,9 @@ class ElectricFx(private val sr: Int) {
     private val hpK = exp(-2 * PI * 90 / sr).toFloat()      // keeps the bass tight going into the clipping
     private var current: ElectricSettings? = null
     private var acX = 0f; private var acY = 0f               // the bare strings, heard with the volume right down
+    private var acEnv = 0f; private var acPeak = 0f          // its level now, and how loud the last strum was
+    private val acEnvK = exp(-1.0 / (0.03 * sr)).toFloat()
+    private val acPeakK = exp(-1.0 / (4.0 * sr)).toFloat()
     private val acK = exp(-2 * PI * 1500 / sr).toFloat()     // little bass: a solid body hardly projects any
 
     init {
@@ -192,7 +195,11 @@ class ElectricFx(private val sr: Int) {
         // "unplugged": a faint, thin string sound with no effects on it. It stays at full strength until the amped
         // guitar is clearly louder, so turning Volume up never makes the total quieter
         acY = acK * (acY + input - acX); acX = input
-        x += acY * 0.12f * ((0.6f - s.volume) / 0.3f).coerceIn(0f, 1f)
+        // shorter tail: the further a note has faded from its strum, the more it is turned down
+        acEnv = maxOf(abs(acY), acEnv * acEnvK)
+        acPeak = maxOf(acEnv, acPeak * acPeakK)
+        val tail = if (acPeak > 1e-6f) acEnv / acPeak else 0f
+        x += acY * tail * 0.12f * ((0.6f - s.volume) / 0.3f).coerceIn(0f, 1f)
         return if (abs(x) < 1e-9f) 0f else x
     }
 
@@ -200,6 +207,6 @@ class ElectricFx(private val sr: Int) {
         bassEq.clear(); midEq.clear(); trebEq.clear(); low.clear(); mid.clear(); high.clear(); pre.clear(); inter.clear(); prevU = 0f; prevSrc = 0f; cab1.clear(); cab2.clear()
         for (c in combs) c.clear()
         for (a in passes) a.clear()
-        echo.fill(0f); echoLp = 0f; toneLp = 0f; hpX = 0f; hpY = 0f; acX = 0f; acY = 0f
+        echo.fill(0f); echoLp = 0f; toneLp = 0f; hpX = 0f; hpY = 0f; acX = 0f; acY = 0f; acEnv = 0f; acPeak = 0f
     }
 }

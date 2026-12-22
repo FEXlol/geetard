@@ -40,7 +40,6 @@ class ElectricBank {
         started = true
         Thread {
             try {
-                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
                 val list = ArrayList<Sample>()
                 val bytes = ArrayList<ByteArray>()
                 DataInputStream(ctx.assets.open("electric.pack").buffered(1 shl 16)).use { inp ->
@@ -53,11 +52,15 @@ class ElectricBank {
                 }
                 samples = list
                 // the range of open chords first
-                for (i in list.indices.sortedBy { abs(list[it].midi - 52) }) {
-                    val pcm = decodeOgg(bytes[i]) ?: continue
-                    list[i].pcm = pcm
-                    loaded++
+                val pool = java.util.concurrent.Executors.newFixedThreadPool(DECODE_THREADS)
+                for (i in list.indices.sortedBy { abs(list[it].midi - 52) }) pool.execute {
+                    val pcm = decodeOgg(bytes[i])
+                    if (pcm != null) {
+                        list[i].pcm = pcm
+                        synchronized(list) { loaded++ }
+                    }
                 }
+                pool.shutdown()
             } catch (t: Throwable) {
                 // no samples -> the synthesized string (through the amp) keeps working
             }

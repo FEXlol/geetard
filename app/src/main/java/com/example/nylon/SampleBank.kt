@@ -53,9 +53,9 @@ class SampleBank {
                 }
                 // open position and the first frets are used most, so decode those first
                 entries.sortWith(compareBy({ it.fret }, { it.layer }, { it.string }))
-                val pool = Executors.newFixedThreadPool(2) { r ->      // decode quietly in the background; never compete with the audio thread
+                val pool = Executors.newFixedThreadPool(DECODE_THREADS) { r ->   // several at once; the audio thread still has far higher priority
                     Thread {
-                        try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) } catch (_: Throwable) {}
+                        try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DEFAULT) } catch (_: Throwable) {}
                         r.run()
                     }
                 }
@@ -63,7 +63,7 @@ class SampleBank {
                     val pcm = decodeOgg(e.bytes)
                     if (pcm != null && e.string < STRINGS && e.fret < FRETS && e.layer < LAYERS) {
                         data[e.layer][e.string][e.fret] = pcm
-                        loaded++
+                        synchronized(data) { loaded++ }
                     }
                 }
                 pool.shutdown()
@@ -76,6 +76,9 @@ class SampleBank {
 
     private class Entry(val string: Int, val fret: Int, val layer: Int, val bytes: ByteArray)
 }
+
+/** how many clips are decoded at once: more on phones with more cores */
+internal val DECODE_THREADS = (Runtime.getRuntime().availableProcessors() - 2).coerceIn(2, 4)
 
 /** Decodes one mono Ogg Vorbis clip to 16-bit PCM (shared by the nylon and electric banks). */
 internal fun decodeOgg(bytes: ByteArray): ShortArray? {

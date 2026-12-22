@@ -35,6 +35,8 @@ import androidx.compose.ui.platform.LocalView
 import androidx.core.view.ViewCompat
 import kotlinx.coroutines.delay
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -1293,11 +1295,17 @@ private fun SliderRow(name: String, value: Float, range: ClosedFloatingPointRang
         Text(name, Modifier.width(88.dp), style = MaterialTheme.typography.bodyMedium, maxLines = 1)
         // the default empty-track colour is nearly the card's own colour, so the unfilled part vanished at low values
         Slider(value = value, onValueChange = set, valueRange = range, modifier = Modifier.weight(1f),
-            // own track: the default one leaves a gap round the handle and drops the short end piece near 0% and 100%
+            // own track: keeps the gap round the handle, but the short end piece shrinks smoothly instead of vanishing
             track = { slider ->
                 val f = ((slider.value - slider.valueRange.start) / (slider.valueRange.endInclusive - slider.valueRange.start)).coerceIn(0f, 1f)
-                Box(Modifier.fillMaxWidth().height(16.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.outlineVariant)) {
-                    Box(Modifier.fillMaxWidth(f).fillMaxHeight().background(MaterialTheme.colorScheme.primary))
+                val on = MaterialTheme.colorScheme.primary; val off = MaterialTheme.colorScheme.outlineVariant
+                Canvas(Modifier.fillMaxWidth().height(16.dp)) {
+                    val x = f * size.width; val gap = 8.dp.toPx(); val outer = 8.dp.toPx(); val inner = CornerRadius(2.dp.toPx())
+                    val pill = Path().apply { addRoundRect(RoundRect(0f, 0f, size.width, size.height, CornerRadius(outer))) }
+                    clipPath(pill) {     // rounds the outer ends, however short a piece gets
+                        if (x - gap > 0f) drawRoundRect(on, Offset(-outer, 0f), Size(x - gap + outer, size.height), inner)
+                        if (x + gap < size.width) drawRoundRect(off, Offset(x + gap, 0f), Size(size.width - x - gap + outer, size.height), inner)
+                    }
                 }
             })
         Text(shown, Modifier.width(60.dp), style = MaterialTheme.typography.labelLarge, maxLines = 1,

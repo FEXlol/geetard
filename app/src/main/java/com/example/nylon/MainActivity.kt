@@ -59,6 +59,10 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -1309,7 +1313,8 @@ private fun ElectricSection(state: GuitarState) {
                     trailingIcon = { Text("×", Modifier.clickable { state.userPresets.remove(p); state.haptics?.tick(0.45f) }.padding(horizontal = 6.dp),
                         style = MaterialTheme.typography.titleMedium) })
             if (state.userPresets.size < 12)
-                AssistChip(onClick = { naming = true }, label = { Text("+ Save current") })
+                AssistChip(onClick = { naming = true }, label = { Text("+ Save current") },
+                    colors = AssistChipDefaults.assistChipColors(labelColor = MaterialTheme.colorScheme.onSurfaceVariant))   // same as the other chips
         }
         Text("The built-in presets set gain, EQ and effects only. Saved ones keep every electric setting, pickup, volume and tone included.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1369,12 +1374,21 @@ private fun ElectricSection(state: GuitarState) {
 fun TuningSheet(state: GuitarState, onDismiss: () -> Unit) {
     fun setAll(vararg o: Int) { for (i in 0..5) state.offsets[i] = o[i] }
     val panel = MaterialTheme.colorScheme.surfaceContainerLow
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-      Surface(Modifier.fillMaxWidth(0.94f).fillMaxHeight(0.92f), shape = RoundedCornerShape(28.dp), color = panel) {
+    // opens by growing out of the middle of the screen (and shrinks back on close) instead of the system's slide-in
+    var shown by remember { mutableStateOf(false) }
+    val grow by animateFloatAsState(if (shown) 1f else 0f, tween(if (shown) 240 else 160), label = "tuneGrow")
+    val scope = rememberCoroutineScope()
+    val close: () -> Unit = { scope.launch { shown = false; delay(170); onDismiss() } }
+    LaunchedEffect(Unit) { shown = true }
+    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+      (LocalView.current.parent as? DialogWindowProvider)?.window?.setWindowAnimations(-1)   // no built-in window animation
+      Surface(Modifier.fillMaxWidth(0.94f).fillMaxHeight(0.92f)
+          .graphicsLayer { val k = 0.82f + 0.18f * grow; scaleX = k; scaleY = k; alpha = grow },
+          shape = RoundedCornerShape(28.dp), color = panel) {
         Column(Modifier.fillMaxSize()) {
           Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Settings", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
-            TextButton(onClick = onDismiss) { Text("Done") }
+            TextButton(onClick = close) { Text("Done") }
           }
           val sheetScroll = rememberScrollState()
           Column(Modifier.weight(1f).scrollEdgeShadow(sheetScroll, panel, vertical = true).padding(horizontal = 24.dp).verticalScroll(sheetScroll),

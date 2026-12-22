@@ -130,6 +130,22 @@ fun loadAmp(ctx: Context): ElectricSettings {
         p.getFloat("bass", d.bass), p.getFloat("mid", d.mid), p.getFloat("treble", d.treble))
 }
 
+/** Saved electric presets: "name|pickup,volume,tone,drive,distortion,reverb,delay,delayMs,bass,mid,treble", separated by ";". */
+fun loadUserPresets(ctx: Context): List<Pair<String, ElectricSettings>> {
+    val str = ctx.getSharedPreferences("nylon", Context.MODE_PRIVATE).getString("userPresets", null) ?: return emptyList()
+    return str.split(";").mapNotNull {
+        try {
+            val (name, v) = it.split("|"); val f = v.split(",")
+            name to ElectricSettings(f[0].toInt().coerceIn(0, PICKUPS.lastIndex), f[1].toFloat(), f[2].toFloat(), f[3].toFloat(),
+                f[4].toFloat(), f[5].toFloat(), f[6].toFloat(), f[7].toFloat(), f[8].toFloat(), f[9].toFloat(), f[10].toFloat())
+        } catch (e: Exception) { null }
+    }
+}
+
+fun encodeUserPresets(list: List<Pair<String, ElectricSettings>>): String = list.joinToString(";") { (n, a) ->
+    "$n|${a.pickup},${a.volume},${a.tone},${a.drive},${a.distortion},${a.reverb},${a.delay},${a.delayMs},${a.bass},${a.mid},${a.treble}"
+}
+
 class GuitarState(private val synth: GuitarSynth, initialSlots: List<Pair<Int, Int>>,
                   initialOffsets: List<Int> = List(6) { 0 }, initialCents: Float = 0f) {
     val base = intArrayOf(40, 45, 50, 55, 59, 64)            // E2 A2 D3 G3 B3 E4 (index 0 = low E)
@@ -251,6 +267,7 @@ class GuitarState(private val synth: GuitarSynth, initialSlots: List<Pair<Int, I
 
     var electric by mutableStateOf(synth.electric)
         private set
+    val userPresets = mutableStateListOf<Pair<String, ElectricSettings>>()    // saved by you, kept between launches
     var amp by mutableStateOf(synth.electricSettings)
         private set
     fun chooseElectric(on: Boolean) { electric = on; synth.electric = on }
@@ -341,7 +358,7 @@ class MainActivity : ComponentActivity() {
             hide(WindowInsetsCompat.Type.systemBars())
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
-        setContent { NylonTheme { GuitarApp(remember { GuitarState(synth, loadSlots(applicationContext), loadOffsets(applicationContext), loadCents(applicationContext)).also { it.haptics = haptics } }) } }
+        setContent { NylonTheme { GuitarApp(remember { GuitarState(synth, loadSlots(applicationContext), loadOffsets(applicationContext), loadCents(applicationContext)).also { it.haptics = haptics; it.userPresets.addAll(loadUserPresets(applicationContext)) } }) } }
     }
     override fun onStart() { super.onStart(); synth.start() }
     override fun onStop() { super.onStop(); synth.stop() }
@@ -400,6 +417,9 @@ fun GuitarApp(state: GuitarState) {
             .putFloat("drive", a.drive).putFloat("distortion", a.distortion)
             .putFloat("reverb", a.reverb).putFloat("delay", a.delay).putFloat("delayMs", a.delayMs)
             .putFloat("bass", a.bass).putFloat("mid", a.mid).putFloat("treble", a.treble).apply()
+    }
+    LaunchedEffect(state.userPresets.toList()) {
+        ctx.getSharedPreferences("nylon", Context.MODE_PRIVATE).edit().putString("userPresets", encodeUserPresets(state.userPresets.toList())).apply()
     }
     // work out every chord shape ahead of time so tapping a chord never has to think
     LaunchedEffect(state.slots.toList(), state.offsets.toList()) {
@@ -1247,14 +1267,39 @@ private fun SliderRow(name: String, value: Float, range: ClosedFloatingPointRang
 private fun ElectricSection(state: GuitarState) {
     val a = state.amp
     fun db(v: Float) = "%+.0f dB".format((v - 0.5f) * 20)
+    var naming by remember { mutableStateOf(false) }
     Text("Electric guitar", style = MaterialTheme.typography.titleMedium)
     SettingsCard("Presets") {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             for (p in ELECTRIC_PRESETS)
                 FilterChip(selected = p.isOn(a), onClick = { state.changeAmp(p.apply(a)); state.haptics?.tick(0.45f) }, label = { Text(p.name) })
+            for (p in state.userPresets.toList())                 // yours: tap to load, x to delete
+                InputChip(selected = p.second == a, onClick = { state.changeAmp(p.second); state.haptics?.tick(0.45f) },
+                    label = { Text(p.first) },
+                    trailingIcon = { Text("×", Modifier.clickable { state.userPresets.remove(p); state.haptics?.tick(0.45f) }.padding(horizontal = 6.dp),
+                        style = MaterialTheme.typography.titleMedium) })
+            if (state.userPresets.size < 12)
+                AssistChip(onClick = { naming = true }, label = { Text("+ Save current") })
         }
-        Text("Sets gain, EQ and effects. Pickup, volume and tone stay as they are.",
+        Text("The built-in presets set gain, EQ and effects only. Saved ones keep every electric setting, pickup, volume and tone included.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (naming) {
+        var name by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { naming = false },
+            title = { Text("Save preset") },
+            text = { OutlinedTextField(value = name, onValueChange = { name = it.take(14) }, singleLine = true, label = { Text("Name") }) },
+            confirmButton = {
+                TextButton(onClick = {
+                    val n = name.replace("|", "").replace(";", "").trim().ifEmpty { "Custom ${state.userPresets.size + 1}" }
+                    val at = state.userPresets.indexOfFirst { it.first == n }
+                    if (at >= 0) state.userPresets[at] = n to a else state.userPresets.add(n to a)      // same name = overwrite
+                    state.haptics?.click(0.45f); naming = false
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { naming = false }) { Text("Cancel") } }
+        )
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1333,7 +1378,7 @@ fun TuningSheet(state: GuitarState, onDismiss: () -> Unit) {
                                 FilledTonalButton(onClick = { setAll(*o); state.haptics?.tick(0.45f) }) { Text(name) }
                             }
                         }
-                        SliderRow("Fine tune", state.cents, -50f..50f, "%+.0f cents") { v ->
+                        SliderRow("Fine tune", state.cents, -50f..50f, "%+.0f cents".format(state.cents)) { v ->
                             if (floor(v / 5f) != floor(state.cents / 5f)) state.haptics?.tick(0.3f)
                             state.cents = v
                         }
@@ -1343,11 +1388,12 @@ fun TuningSheet(state: GuitarState, onDismiss: () -> Unit) {
                     SettingsCard("Strings") {
                         for (s in 0..5) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("String ${6 - s}", Modifier.width(72.dp))
-                                FilledTonalIconButton(onClick = { state.offsets[s] = state.offsets[s] - 1; state.haptics?.tick(0.45f) }) { Text("−") }
-                                Text(state.name(s), Modifier.width(40.dp), style = MaterialTheme.typography.titleLarge)
-                                FilledTonalIconButton(onClick = { state.offsets[s] = state.offsets[s] + 1; state.haptics?.tick(0.45f) }) { Text("+") }
-                                FilledIconButton(onClick = { state.playAt(s, 0, 0.8f, ignoreCapo = true); state.haptics?.stringTap(s, 0.8f) }) { Text("▶") }
+                                Text("String ${6 - s}", Modifier.weight(1f), maxLines = 1)
+                                FilledTonalIconButton(modifier = Modifier.size(40.dp), onClick = { state.offsets[s] = state.offsets[s] - 1; state.haptics?.tick(0.45f) }) { Text("−") }
+                                Text(state.name(s), Modifier.width(36.dp), style = MaterialTheme.typography.titleLarge, maxLines = 1,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                                FilledTonalIconButton(modifier = Modifier.size(40.dp), onClick = { state.offsets[s] = state.offsets[s] + 1; state.haptics?.tick(0.45f) }) { Text("+") }
+                                FilledIconButton(modifier = Modifier.size(40.dp), onClick = { state.playAt(s, 0, 0.8f, ignoreCapo = true); state.haptics?.stringTap(s, 0.8f) }) { Text("▶") }
                             }
                         }
                     }

@@ -1276,7 +1276,10 @@ fun ElectricControls(state: GuitarState, modifier: Modifier) {
                         if (!c.pressed || (c.position - down.position).getDistance() > viewConfiguration.touchSlop) break
                     }
                 }
-                if (gaveUp != null) return@awaitEachGesture
+                if (gaveUp != null) {                  // let go or moved too soon: the faintest tick says "not unlocked"
+                    state.haptics?.tick(0.15f)
+                    return@awaitEachGesture
+                }
                 held = target
                 state.haptics?.longPress()
 

@@ -9,6 +9,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -1247,8 +1249,10 @@ private fun DrawScope.drawPickups(position: Int, cs: ColorScheme, rowH: Float) {
     }
 }
 
+private const val HOLD_MS = 300L   // how long a finger must rest on an electric control before it works
+
 /**
- * The pickup selector and volume / tone knobs under the strings. Drag the blade (or tap a position) to pick a
+ * The pickup selector and volume / tone knobs above the strings. Hold briefly to unlock; then drag the blade to pick a
  * pickup; drag a knob sideways or up/down to turn it. The same settings are in the Tune sheet.
  */
 @Composable
@@ -1256,23 +1260,40 @@ fun ElectricControls(state: GuitarState, modifier: Modifier) {
     val cs = boardScheme()   // same dark colours as the strings panel it sits on
     val tm = rememberTextMeasurer()
     val amp = state.amp
+    var held by remember { mutableIntStateOf(0) }    // which control is unlocked (0 = none)
     Canvas(modifier
         .semantics { contentDescription = "Pickup ${PICKUPS[amp.pickup]}, volume ${(amp.volume * 10).toInt()}, tone ${(amp.tone * 10).toInt()}" }
         .pointerInput(Unit) {
-            awaitPointerEventScope {
-                var target = 0                                    // 0 = nothing, 1 = selector, 2 = volume, 3 = tone
-                while (true) {
-                    val c = awaitPointerEvent().changes.firstOrNull() ?: continue
-                    val w = size.width.toFloat()
-                    if (c.pressed && !c.previousPressed)
-                        target = if (c.position.x < w * 0.46f) 1 else if (c.position.x < w * 0.68f) 2 else 3
-                    if (c.pressed && target != 0) {
-                        val a = state.amp
-                        if (target == 1) {
-                            val x0 = w * 0.06f; val x1 = w * 0.42f
-                            val p = 4 - ((c.position.x - x0) / (x1 - x0) * 4f).roundToInt().coerceIn(0, 4)
-                            if (p != a.pickup) { state.changeAmp(a.copy(pickup = p)); state.haptics?.tick(0.45f) }
-                        } else {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val w = size.width.toFloat()
+                // 1 = selector, 2 = volume, 3 = tone
+                val target = if (down.position.x < w * 0.46f) 1 else if (down.position.x < w * 0.68f) 2 else 3
+                // the finger has to rest here first, so a stray touch or swipe while strumming changes nothing
+                val gaveUp = withTimeoutOrNull(HOLD_MS) {
+                    while (true) {
+                        val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                        if (!c.pressed || (c.position - down.position).getDistance() > viewConfiguration.touchSlop) break
+                    }
+                }
+                if (gaveUp != null) return@awaitEachGesture
+                held = target
+                state.haptics?.longPress()
+
+                fun pickAt(x: Float) {
+                    val x0 = w * 0.06f; val x1 = w * 0.42f
+                    val p = 4 - ((x - x0) / (x1 - x0) * 4f).roundToInt().coerceIn(0, 4)
+                    val a = state.amp
+                    if (p != a.pickup) { state.changeAmp(a.copy(pickup = p)); state.haptics?.tick(0.45f) }
+                }
+                if (target == 1) pickAt(down.position.x)
+                try {
+                    while (true) {
+                        val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                        if (!c.pressed) break
+                        if (target == 1) pickAt(c.position.x)
+                        else {
+                            val a = state.amp
                             val d = (c.position.x - c.previousPosition.x) - (c.position.y - c.previousPosition.y)
                             val old = if (target == 2) a.volume else a.tone
                             val v = (old + d / 110.dp.toPx()).coerceIn(0f, 1f)
@@ -1281,12 +1302,14 @@ fun ElectricControls(state: GuitarState, modifier: Modifier) {
                         }
                         c.consume()
                     }
-                    if (!c.pressed) target = 0
-                }
+                } finally { held = 0 }
             }
         }) {
         val cy = size.height / 2
         val label = TextStyle(fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        // a soft ring shows which control is now unlocked
+        if (held == 1) drawRoundRect(cs.primary.copy(alpha = 0.2f), Offset(size.width * 0.02f, cy - 15.dp.toPx()), Size(size.width * 0.44f, 30.dp.toPx()), CornerRadius(15.dp.toPx()))
+        else if (held != 0) drawCircle(cs.primary.copy(alpha = 0.3f), min(size.height * 0.45f, 14.dp.toPx()) + 4.dp.toPx(), Offset(size.width * (if (held == 2) 0.55f else 0.80f), cy))
         // 5-way blade switch: neck on the left, bridge on the right, like the pickups above
         val x0 = size.width * 0.06f; val x1 = size.width * 0.42f
         drawLine(cs.outlineVariant, Offset(x0, cy), Offset(x1, cy), 5.dp.toPx(), StrokeCap.Round)

@@ -78,6 +78,8 @@ class ElectricFx(private val sr: Int) {
 
     private val low = Eq(); private val mid = Eq(); private val high = Eq()
     private val cab1 = Eq(); private val cab2 = Eq()
+    private val pre = Eq(); private val inter = Eq()        // amp front end and the filter between its two gain stages
+    private var prevU = 0f; private var prevSrc = 0f
     private val combs = arrayOf(Comb(29.7, 0.80f), Comb(37.1, 0.79f), Comb(41.1, 0.78f), Comb(43.7, 0.77f))
     private val passes = arrayOf(AllPass(5.0), AllPass(1.7))
     private val echo = FloatArray(sr)                       // one second of delay line
@@ -88,6 +90,7 @@ class ElectricFx(private val sr: Int) {
 
     init {
         cab1.set(3, 4800.0, q = 0.8); cab2.set(3, 6000.0, q = 0.6)
+        pre.set(3, 4500.0); inter.set(3, 3000.0)
     }
 
     /** call once per chunk; filters are only recalculated when a setting changed */
@@ -108,6 +111,9 @@ class ElectricFx(private val sr: Int) {
         toneK = (1 - exp(-2 * PI * cutoff / sr)).toFloat()
     }
 
+    private fun od(v: Float, g: Float) = (tanh(g * v + 0.15f) - 0.1489f) * 0.33f / tanh(g * 0.3f)
+    private fun hard(z: Float) = z / (1f + abs(z) * abs(z) * abs(z)).pow(1f / 3f)
+
     fun process(input: Float): Float {
         val s = current ?: return input
         var x = high.run(mid.run(low.run(input)))
@@ -115,20 +121,27 @@ class ElectricFx(private val sr: Int) {
         x = toneLp * s.volume * s.volume * 1.4f             // volume sits before the gain: rolling it back cleans up the sound
 
         hpY = hpK * (hpY + x - hpX); hpX = x
+        // Like a real amp: highs are rolled off BEFORE any clipping (otherwise the clipper makes harmonics above
+        // the sample rate that fold back as harsh digital fizz), and each nonlinear stage is run at 2x rate.
+        val u = pre.run(hpY)
+        val uMid = (u + prevU) * 0.5f; prevU = u
         var wet = x
         if (s.drive > 0f) {
             // OVERDRIVE: gentle tube-style saturation, at most ~8x gain, slightly lopsided. The clean signal is
             // blended back in, so picking dynamics and the attack survive; turn the volume down and it cleans up.
             val g = 1f + 7f * s.drive * s.drive
-            val y = (tanh(g * hpY + 0.15f) - 0.1489f) * 0.33f / tanh(g * 0.3f)
+            val y = (od(uMid, g) + od(u, g)) * 0.5f
             wet += (y - wet) * minOf(1f, s.drive * 3f) * (1f - 0.35f * s.drive)
         }
         if (s.distortion > 0f) {
-            // DISTORTION: much more gain into a hard, symmetric clip. Flat, compressed and sustained, with no
-            // dynamics left; 100% is a heavy rock tone rather than a fuzz wall.
-            val g = 2f + 23f * s.distortion * s.distortion
-            val z = g * (if (s.drive > 0f) wet else hpY)
-            val y = z / (1f + abs(z) * abs(z) * abs(z)).pow(1f / 3f) * 0.2f
+            // DISTORTION: two gain stages with a filter between them, then a hard clip. Flat, compressed and
+            // sustained, with no dynamics left; 100% is a heavy rock tone rather than a fuzz wall.
+            val src = if (s.drive > 0f) wet else u
+            val srcMid = (src + prevSrc) * 0.5f; prevSrc = src
+            val g1 = 1f + 2f * s.distortion * s.distortion
+            val g2 = 1f + 7f * s.distortion * s.distortion
+            val stage1 = inter.run((tanh(g1 * srcMid) + tanh(g1 * src)) * 0.5f)
+            val y = hard(g2 * stage1 * 3f) * 0.2f
             wet += (y - wet) * minOf(1f, s.distortion * 4f)
         }
         val dirt = minOf(1f, maxOf(s.drive, s.distortion) * 4f)
@@ -154,7 +167,7 @@ class ElectricFx(private val sr: Int) {
     }
 
     fun clear() {
-        low.clear(); mid.clear(); high.clear(); cab1.clear(); cab2.clear()
+        low.clear(); mid.clear(); high.clear(); pre.clear(); inter.clear(); prevU = 0f; prevSrc = 0f; cab1.clear(); cab2.clear()
         for (c in combs) c.clear()
         for (a in passes) a.clear()
         echo.fill(0f); echoLp = 0f; toneLp = 0f; hpX = 0f; hpY = 0f

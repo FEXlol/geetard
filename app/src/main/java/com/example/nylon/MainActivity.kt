@@ -20,6 +20,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
@@ -59,6 +68,7 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -455,11 +465,28 @@ fun GuitarApp(state: GuitarState) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 // tapping the instrument name swaps guitars; while a chord name is showing it does nothing
-                Text(state.chordName(), Modifier.width(88.dp)
+                // Material motion: the new guitar's name springs in while the old one slides out and fades
+                AnimatedContent(
+                    targetState = state.chordName(),
+                    modifier = Modifier.width(88.dp).clip(RoundedCornerShape(16.dp))
                         .clickable(enabled = state.rootPc < 0, onClickLabel = "Switch guitar") {
                             state.chooseElectric(!state.electric); state.haptics?.toggle(state.electric)
-                        },
-                    maxLines = 1, softWrap = false, style = MaterialTheme.typography.titleLarge, color = cs.primary)
+                        }
+                        .padding(vertical = 6.dp),
+                    transitionSpec = {
+                        val names = listOf("Nylon", "Electric")
+                        if (initialState in names && targetState in names) {
+                            val dir = if (targetState == "Electric") 1 else -1      // up to Electric, back down to Nylon
+                            val move = spring<IntOffset>(dampingRatio = 0.7f, stiffness = Spring.StiffnessMediumLow)
+                            (slideInVertically(move) { it * dir } + fadeIn(tween(180, delayMillis = 60))) togetherWith
+                                (slideOutVertically(move) { -it * dir } + fadeOut(tween(90)))
+                        } else EnterTransition.None togetherWith ExitTransition.None   // chord names change instantly
+                    },
+                    label = "instrument"
+                ) { name ->
+                    Text(name, Modifier.fillMaxWidth(), maxLines = 1, softWrap = false,
+                        style = MaterialTheme.typography.titleLarge, color = cs.primary)
+                }
                 BoxWithConstraints(Modifier.weight(1f)) {
                   // All chord buttons share one width: full size up to 6, then they squeeze together to fit, but never
                   // narrower than MIN_SLOT_DP (so they stay rectangular and the text never has to shrink); past that
@@ -530,8 +557,12 @@ fun GuitarApp(state: GuitarState) {
                 }
                 // ---- Right: strings (1/4) ----
                 Column(Modifier.weight(1f).fillMaxHeight()) {
-                    if (state.electric) ElectricControls(state, Modifier.fillMaxWidth().height(42.dp).padding(bottom = 6.dp))
-                    StringsPanel(state, Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(28.dp)))
+                    // one rounded panel, so the string background carries on behind the electric's controls
+                    Column(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(28.dp))
+                        .background(boardScheme().surfaceContainerHigh)) {
+                        if (state.electric) ElectricControls(state, Modifier.fillMaxWidth().height(42.dp).padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 2.dp))
+                        StringsPanel(state, Modifier.weight(1f).fillMaxWidth())
+                    }
                     Spacer(Modifier.height(6.dp))
                     ControlStrip(state, Modifier.fillMaxWidth().height(36.dp))
                 }
@@ -1222,7 +1253,7 @@ private fun DrawScope.drawPickups(position: Int, cs: ColorScheme, rowH: Float) {
  */
 @Composable
 fun ElectricControls(state: GuitarState, modifier: Modifier) {
-    val cs = MaterialTheme.colorScheme
+    val cs = boardScheme()   // same dark colours as the strings panel it sits on
     val tm = rememberTextMeasurer()
     val amp = state.amp
     Canvas(modifier

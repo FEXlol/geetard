@@ -75,6 +75,7 @@ import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 const val NUT_FRETS = 4f    // how many frets fit on screen when the neck is at the nut (fewer = bigger frets near the nut)
@@ -495,7 +496,7 @@ fun GuitarApp(state: GuitarState) {
                 // ---- Right: strings (1/4) ----
                 Column(Modifier.weight(1f).fillMaxHeight()) {
                     StringsPanel(state, Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(28.dp)))
-                    if (state.electric) ElectricControls(state.amp, Modifier.fillMaxWidth().height(34.dp).padding(top = 6.dp))
+                    if (state.electric) ElectricControls(state, Modifier.fillMaxWidth().height(42.dp).padding(top = 6.dp))
                     Spacer(Modifier.height(6.dp))
                     ControlStrip(state, Modifier.fillMaxWidth().height(36.dp))
                 }
@@ -1157,26 +1158,57 @@ private fun DrawScope.drawPickups(position: Int, cs: ColorScheme, rowH: Float) {
     }
 }
 
-/** The pickup selector and volume / tone knobs. Display only: they are set in the Tune sheet. */
+/**
+ * The pickup selector and volume / tone knobs under the strings. Drag the blade (or tap a position) to pick a
+ * pickup; drag a knob sideways or up/down to turn it. The same settings are in the Tune sheet.
+ */
 @Composable
-fun ElectricControls(amp: ElectricSettings, modifier: Modifier) {
+fun ElectricControls(state: GuitarState, modifier: Modifier) {
     val cs = MaterialTheme.colorScheme
     val tm = rememberTextMeasurer()
-    Canvas(modifier.semantics {
-        contentDescription = "Pickup ${PICKUPS[amp.pickup]}, volume ${(amp.volume * 10).toInt()}, tone ${(amp.tone * 10).toInt()}"
-    }) {
+    val amp = state.amp
+    Canvas(modifier
+        .semantics { contentDescription = "Pickup ${PICKUPS[amp.pickup]}, volume ${(amp.volume * 10).toInt()}, tone ${(amp.tone * 10).toInt()}" }
+        .pointerInput(Unit) {
+            awaitPointerEventScope {
+                var target = 0                                    // 0 = nothing, 1 = selector, 2 = volume, 3 = tone
+                while (true) {
+                    val c = awaitPointerEvent().changes.firstOrNull() ?: continue
+                    val w = size.width.toFloat()
+                    if (c.pressed && !c.previousPressed)
+                        target = if (c.position.x < w * 0.46f) 1 else if (c.position.x < w * 0.68f) 2 else 3
+                    if (c.pressed && target != 0) {
+                        val a = state.amp
+                        if (target == 1) {
+                            val x0 = w * 0.06f; val x1 = w * 0.42f
+                            val p = 4 - ((c.position.x - x0) / (x1 - x0) * 4f).roundToInt().coerceIn(0, 4)
+                            if (p != a.pickup) { state.changeAmp(a.copy(pickup = p)); state.haptics?.tick(0.45f) }
+                        } else {
+                            val d = (c.position.x - c.previousPosition.x) - (c.position.y - c.previousPosition.y)
+                            val old = if (target == 2) a.volume else a.tone
+                            val v = (old + d / 110.dp.toPx()).coerceIn(0f, 1f)
+                            if (floor(v * 10f) != floor(old * 10f)) state.haptics?.tick(0.3f)
+                            state.changeAmp(if (target == 2) a.copy(volume = v) else a.copy(tone = v))
+                        }
+                        c.consume()
+                    }
+                    if (!c.pressed) target = 0
+                }
+            }
+        }) {
         val cy = size.height / 2
         val label = TextStyle(fontSize = 10.sp, fontWeight = FontWeight.Bold)
         // 5-way blade switch: neck on the left, bridge on the right, like the pickups above
         val x0 = size.width * 0.06f; val x1 = size.width * 0.42f
         drawLine(cs.outlineVariant, Offset(x0, cy), Offset(x1, cy), 5.dp.toPx(), StrokeCap.Round)
+        for (i in 0..4) drawCircle(cs.outline, 2.dp.toPx(), Offset(x0 + (x1 - x0) * i / 4f, cy))
         val lever = x0 + (x1 - x0) * (4 - amp.pickup) / 4f
-        drawLine(cs.primary, Offset(lever, cy - 8.dp.toPx()), Offset(lever, cy + 8.dp.toPx()), 6.dp.toPx(), StrokeCap.Round)
+        drawLine(cs.primary, Offset(lever, cy - 11.dp.toPx()), Offset(lever, cy + 11.dp.toPx()), 7.dp.toPx(), StrokeCap.Round)
         fun knob(x: Float, value: Float, name: String) {
-            val r = min(size.height * 0.45f, 11.dp.toPx())
+            val r = min(size.height * 0.45f, 14.dp.toPx())
             drawCircle(cs.secondaryContainer, r, Offset(x, cy))
             val a = (135f + 270f * value) * PI.toFloat() / 180f
-            drawLine(cs.onSecondaryContainer, Offset(x, cy), Offset(x + r * cos(a), cy + r * sin(a)), 2.dp.toPx(), StrokeCap.Round)
+            drawLine(cs.onSecondaryContainer, Offset(x, cy), Offset(x + r * cos(a), cy + r * sin(a)), 2.5.dp.toPx(), StrokeCap.Round)
             val t = tm.measure(name, label)
             drawText(t, cs.onSurfaceVariant, Offset(x + r + 3.dp.toPx(), cy - t.size.height / 2f))
         }

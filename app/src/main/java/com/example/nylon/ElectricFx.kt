@@ -118,9 +118,11 @@ class ElectricFx(private val sr: Int) {
         val s = current ?: return input
         var x = high.run(mid.run(low.run(input)))
         toneLp += toneK * (x - toneLp)
-        x = toneLp * s.volume * s.volume * 1.4f             // volume sits before the gain: rolling it back cleans up the sound
+        x = toneLp * s.volume * s.volume * 0.8f             // clean level leaves headroom: a six-string strum must not reach the limiter
+        // volume sits before the gain: rolling it back cleans up the sound
+        val hot = x * 1.75f                                 // the gain stages see the same level as before
 
-        hpY = hpK * (hpY + x - hpX); hpX = x
+        hpY = hpK * (hpY + hot - hpX); hpX = hot
         // Like a real amp: highs are rolled off BEFORE any clipping (otherwise the clipper makes harmonics above
         // the sample rate that fold back as harsh digital fizz), and each nonlinear stage is run at 2x rate.
         val u = pre.run(hpY)

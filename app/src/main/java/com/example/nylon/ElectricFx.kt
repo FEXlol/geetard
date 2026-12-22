@@ -199,7 +199,7 @@ class ElectricFx(private val sr: Int) {
         acEnv = maxOf(abs(acY), acEnv * acEnvK)
         acPeak = maxOf(acEnv, acPeak * acPeakK)
         val tail = if (acPeak > 1e-6f) acEnv / acPeak else 0f
-        x += acY * tail * 0.2f * ((0.6f - s.volume) / 0.3f).coerceIn(0f, 1f)
+        x += acY * tail * 0.45f * ((0.6f - s.volume) / 0.3f).coerceIn(0f, 1f)
         return if (abs(x) < 1e-9f) 0f else x
     }
 

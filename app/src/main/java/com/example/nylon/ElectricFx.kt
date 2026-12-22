@@ -105,7 +105,7 @@ class ElectricFx(private val sr: Int) {
     private val hpK = exp(-2 * PI * 90 / sr).toFloat()      // keeps the bass tight going into the clipping
     private var current: ElectricSettings? = null
     private var acX = 0f; private var acY = 0f               // the bare strings, heard with the volume right down
-    private val acK = exp(-2 * PI * 300 / sr).toFloat()     // little bass: a solid body hardly projects any
+    private val acK = exp(-2 * PI * 700 / sr).toFloat()     // little bass: a solid body hardly projects any
 
     init {
         cab1.set(3, 4800.0, q = 0.8); cab2.set(3, 6000.0, q = 0.6)
@@ -189,9 +189,10 @@ class ElectricFx(private val sr: Int) {
         for (a in passes) rv = a.run(rv)
         x += rv * s.reverb * 0.7f
 
-        // "unplugged": a faint, thin string sound that fades in over the bottom fifth of the volume knob
+        // "unplugged": a faint, thin string sound with no effects on it. It stays at full strength until the amped
+        // guitar is clearly louder, so turning Volume up never makes the total quieter
         acY = acK * (acY + input - acX); acX = input
-        x += acY * 0.08f * (1f - s.volume * 5f).coerceIn(0f, 1f)
+        x += acY * 0.1f * ((0.6f - s.volume) / 0.3f).coerceIn(0f, 1f)
         return if (abs(x) < 1e-9f) 0f else x
     }
 

@@ -528,8 +528,8 @@ fun GuitarApp(state: GuitarState) {
                 }
                 // ---- Right: strings (1/4) ----
                 Column(Modifier.weight(1f).fillMaxHeight()) {
+                    if (state.electric) ElectricControls(state, Modifier.fillMaxWidth().height(42.dp).padding(bottom = 6.dp))
                     StringsPanel(state, Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(28.dp)))
-                    if (state.electric) ElectricControls(state, Modifier.fillMaxWidth().height(42.dp).padding(top = 6.dp))
                     Spacer(Modifier.height(6.dp))
                     ControlStrip(state, Modifier.fillMaxWidth().height(36.dp))
                 }

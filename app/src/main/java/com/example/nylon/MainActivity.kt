@@ -58,6 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -446,7 +447,7 @@ fun GuitarApp(state: GuitarState) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 // tapping the instrument name swaps guitars; while a chord name is showing it does nothing
-                Text(state.chordName(), Modifier.widthIn(min = 64.dp)
+                Text(state.chordName(), Modifier.width(88.dp)
                         .clickable(enabled = state.rootPc < 0, onClickLabel = "Switch guitar") {
                             state.chooseElectric(!state.electric); state.haptics?.toggle(state.electric)
                         },
@@ -1367,11 +1368,17 @@ private fun ElectricSection(state: GuitarState) {
 @Composable
 fun TuningSheet(state: GuitarState, onDismiss: () -> Unit) {
     fun setAll(vararg o: Int) { for (i in 0..5) state.offsets[i] = o[i] }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        val sheetScroll = rememberScrollState()
-        Column(Modifier.scrollEdgeShadow(sheetScroll, MaterialTheme.colorScheme.surfaceContainerLow, vertical = true).padding(horizontal = 24.dp).verticalScroll(sheetScroll),
+    val panel = MaterialTheme.colorScheme.surfaceContainerLow
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+      Surface(Modifier.fillMaxWidth(0.94f).fillMaxHeight(0.92f), shape = RoundedCornerShape(28.dp), color = panel) {
+        Column(Modifier.fillMaxSize()) {
+          Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Settings", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
+            TextButton(onClick = onDismiss) { Text("Done") }
+          }
+          val sheetScroll = rememberScrollState()
+          Column(Modifier.weight(1f).scrollEdgeShadow(sheetScroll, panel, vertical = true).padding(horizontal = 24.dp).verticalScroll(sheetScroll),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Settings", style = MaterialTheme.typography.headlineSmall)
             if (state.electric) ElectricSection(state)
 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1438,6 +1445,8 @@ fun TuningSheet(state: GuitarState, onDismiss: () -> Unit) {
             }
             Text(state.audioStatus(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(24.dp))
+          }
         }
+      }
     }
 }

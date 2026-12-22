@@ -1256,7 +1256,9 @@ private fun SliderRow(name: String, value: Float, range: ClosedFloatingPointRang
                       shown: String = "${(value * 100).toInt()}%", set: (Float) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(name, Modifier.width(88.dp), style = MaterialTheme.typography.bodyMedium, maxLines = 1)
-        Slider(value = value, onValueChange = set, valueRange = range, modifier = Modifier.weight(1f))
+        // the default empty-track colour is nearly the card's own colour, so the unfilled part vanished at low values
+        Slider(value = value, onValueChange = set, valueRange = range, modifier = Modifier.weight(1f),
+            colors = SliderDefaults.colors(inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant))
         Text(shown, Modifier.width(60.dp), style = MaterialTheme.typography.labelLarge, maxLines = 1,
             textAlign = androidx.compose.ui.text.style.TextAlign.End)
     }
@@ -1393,7 +1395,13 @@ fun TuningSheet(state: GuitarState, onDismiss: () -> Unit) {
                                 Text(state.name(s), Modifier.width(36.dp), style = MaterialTheme.typography.titleLarge, maxLines = 1,
                                     textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                                 FilledTonalIconButton(modifier = Modifier.size(40.dp), onClick = { state.offsets[s] = state.offsets[s] + 1; state.haptics?.tick(0.45f) }) { Text("+") }
-                                FilledIconButton(modifier = Modifier.size(40.dp), onClick = { state.playAt(s, 0, 0.8f, ignoreCapo = true); state.haptics?.stringTap(s, 0.8f) }) { Text("▶") }
+                                FilledIconButton(modifier = Modifier.size(40.dp), onClick = { state.playAt(s, 0, 0.8f, ignoreCapo = true); state.haptics?.stringTap(s, 0.8f) }) {
+                                    val c = LocalContentColor.current              // a drawn triangle: the text glyph sits off-centre
+                                    Canvas(Modifier.size(16.dp)) {
+                                        val w = size.width; val h = size.height
+                                        drawPath(Path().apply { moveTo(w * 0.27f, h * 0.12f); lineTo(w * 0.27f, h * 0.88f); lineTo(w * 0.87f, h * 0.5f); close() }, c)
+                                    }
+                                }
                             }
                         }
                     }

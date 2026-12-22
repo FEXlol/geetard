@@ -126,7 +126,8 @@ fun loadAmp(ctx: Context): ElectricSettings {
         p.getInt("pickup", d.pickup).coerceIn(0, PICKUPS.lastIndex),
         p.getFloat("volume", d.volume), p.getFloat("tone", d.tone),
         p.getFloat("drive", d.drive), p.getFloat("distortion", d.distortion),
-        p.getFloat("reverb", d.reverb), p.getFloat("delay", d.delay), p.getFloat("delayMs", d.delayMs))
+        p.getFloat("reverb", d.reverb), p.getFloat("delay", d.delay), p.getFloat("delayMs", d.delayMs),
+        p.getFloat("bass", d.bass), p.getFloat("mid", d.mid), p.getFloat("treble", d.treble))
 }
 
 class GuitarState(private val synth: GuitarSynth, initialSlots: List<Pair<Int, Int>>,
@@ -397,7 +398,8 @@ fun GuitarApp(state: GuitarState) {
             .putBoolean("electric", state.electric).putInt("pickup", a.pickup)
             .putFloat("volume", a.volume).putFloat("tone", a.tone)
             .putFloat("drive", a.drive).putFloat("distortion", a.distortion)
-            .putFloat("reverb", a.reverb).putFloat("delay", a.delay).putFloat("delayMs", a.delayMs).apply()
+            .putFloat("reverb", a.reverb).putFloat("delay", a.delay).putFloat("delayMs", a.delayMs)
+            .putFloat("bass", a.bass).putFloat("mid", a.mid).putFloat("treble", a.treble).apply()
     }
     // work out every chord shape ahead of time so tapping a chord never has to think
     LaunchedEffect(state.slots.toList(), state.offsets.toList()) {
@@ -496,7 +498,10 @@ fun GuitarApp(state: GuitarState) {
                 // ---- Right: strings (1/4) ----
                 Column(Modifier.weight(1f).fillMaxHeight()) {
                     StringsPanel(state, Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(28.dp)))
-                    if (state.electric) ElectricControls(state, Modifier.fillMaxWidth().height(42.dp).padding(top = 6.dp))
+                    if (state.electric) {
+                        ElectricControls(state, Modifier.fillMaxWidth().height(36.dp).padding(top = 6.dp))
+                        PresetRow(state, Modifier.fillMaxWidth().height(28.dp).padding(top = 4.dp))
+                    }
                     Spacer(Modifier.height(6.dp))
                     ControlStrip(state, Modifier.fillMaxWidth().height(36.dp))
                 }
@@ -1217,6 +1222,24 @@ fun ElectricControls(state: GuitarState, modifier: Modifier) {
     }
 }
 
+/** One-tap amp setups under the strings (the full list is in the Tune sheet). */
+@Composable
+fun PresetRow(state: GuitarState, modifier: Modifier) {
+    val cs = MaterialTheme.colorScheme
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (p in ELECTRIC_PRESETS.take(3)) {
+            val on = p.isOn(state.amp)
+            Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(if (on) 8.dp else 14.dp))
+                .background(if (on) cs.primary else cs.secondaryContainer)
+                .clickable { state.changeAmp(p.apply(state.amp)); state.haptics?.tick(0.45f) },
+                contentAlignment = Alignment.Center) {
+                Text(p.name, fontSize = 11.sp, maxLines = 1, softWrap = false,
+                    color = if (on) cs.onPrimary else cs.onSecondaryContainer)
+            }
+        }
+    }
+}
+
 @Composable
 private fun AmpSlider(name: String, value: Float, range: ClosedFloatingPointRange<Float> = 0f..1f,
                       shown: String = "${(value * 100).toInt()}%", set: (Float) -> Unit) {
@@ -1230,14 +1253,23 @@ private fun ElectricSection(state: GuitarState) {
     val a = state.amp
     Text("Electric guitar", style = MaterialTheme.typography.titleMedium)
     Text("Pickup selector", style = MaterialTheme.typography.labelLarge)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        PICKUPS.forEachIndexed { i, n ->
+    // one line, neck on the left and bridge on the right, like the pickups on the guitar (scrolls if it doesn't fit)
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (i in PICKUPS.indices.reversed()) {
             FilterChip(selected = a.pickup == i, onClick = { state.changeAmp(a.copy(pickup = i)); state.haptics?.tick(0.45f) },
-                label = { Text(n) })
+                label = { Text(PICKUPS[i]) })
         }
+    }
+    Text("Amp presets", style = MaterialTheme.typography.labelLarge)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (p in ELECTRIC_PRESETS)
+            FilterChip(selected = p.isOn(a), onClick = { state.changeAmp(p.apply(a)); state.haptics?.tick(0.45f) }, label = { Text(p.name) })
     }
     AmpSlider("Volume", a.volume) { state.changeAmp(a.copy(volume = it)) }
     AmpSlider("Tone", a.tone) { state.changeAmp(a.copy(tone = it)) }
+    AmpSlider("Bass", a.bass, shown = "%+.0f dB".format((a.bass - 0.5f) * 20)) { state.changeAmp(a.copy(bass = it)) }
+    AmpSlider("Mid", a.mid, shown = "%+.0f dB".format((a.mid - 0.5f) * 20)) { state.changeAmp(a.copy(mid = it)) }
+    AmpSlider("Treble", a.treble, shown = "%+.0f dB".format((a.treble - 0.5f) * 20)) { state.changeAmp(a.copy(treble = it)) }
     AmpSlider("Drive", a.drive) { state.changeAmp(a.copy(drive = it)) }
     AmpSlider("Distortion", a.distortion) { state.changeAmp(a.copy(distortion = it)) }
     AmpSlider("Reverb", a.reverb) { state.changeAmp(a.copy(reverb = it)) }

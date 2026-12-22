@@ -21,6 +21,22 @@ data class ElectricSettings(
     val reverb: Float = 0.15f,
     val delay: Float = 0f,
     val delayMs: Float = 350f,
+    val bass: Float = 0.5f,                    // amp EQ: 0.5 = flat, +-10 dB either way
+    val mid: Float = 0.5f,
+    val treble: Float = 0.5f,
+)
+
+/** A preset is an amp setup. It leaves the guitar's own controls (pickup, volume, tone) where you put them. */
+class ElectricPreset(val name: String, val apply: (ElectricSettings) -> ElectricSettings) {
+    /** true while every setting it controls is still exactly as the preset left it */
+    fun isOn(s: ElectricSettings) = apply(s) == s
+}
+
+val ELECTRIC_PRESETS = listOf(
+    ElectricPreset("Clean") { it.copy(drive = 0f, distortion = 0f, reverb = 0.15f, delay = 0f, bass = 0.5f, mid = 0.5f, treble = 0.55f) },
+    ElectricPreset("Crunch") { it.copy(drive = 0.6f, distortion = 0f, reverb = 0.12f, delay = 0f, bass = 0.55f, mid = 0.6f, treble = 0.55f) },
+    ElectricPreset("Lead") { it.copy(drive = 0.5f, distortion = 0.35f, reverb = 0.2f, delay = 0.3f, delayMs = 380f, bass = 0.5f, mid = 0.65f, treble = 0.5f) },
+    ElectricPreset("Ambient") { it.copy(drive = 0f, distortion = 0f, reverb = 0.6f, delay = 0.5f, delayMs = 450f, bass = 0.5f, mid = 0.45f, treble = 0.6f) },
 )
 
 /** The electric's signal path: pickup -> tone -> volume -> drive -> distortion -> speaker -> delay -> reverb. */
@@ -76,6 +92,7 @@ class ElectricFx(private val sr: Int) {
         fun clear() = buf.fill(0f)
     }
 
+    private val bassEq = Eq(); private val midEq = Eq(); private val trebEq = Eq()   // the amp's EQ
     private val low = Eq(); private val mid = Eq(); private val high = Eq()
     private val cab1 = Eq(); private val cab2 = Eq()
     private val pre = Eq(); private val inter = Eq()        // amp front end and the filter between its two gain stages
@@ -107,6 +124,9 @@ class ElectricFx(private val sr: Int) {
             else -> doubleArrayOf(6.0, 500.0, 2.0, -11.0)   // neck: round and dark
         }
         low.set(0, 250.0, v[0]); mid.set(2, v[1], v[2], 0.9); high.set(1, 2200.0, v[3])
+        bassEq.set(0, 120.0, (s.bass - 0.5) * 20)
+        midEq.set(2, 700.0, (s.mid - 0.5) * 20, 0.7)
+        trebEq.set(1, 3500.0, (s.treble - 0.5) * 20)
         val cutoff = 500.0 * 24.0.pow(s.tone.toDouble())    // 500 Hz .. 12 kHz
         toneK = (1 - exp(-2 * PI * cutoff / sr)).toFloat()
     }
@@ -120,6 +140,7 @@ class ElectricFx(private val sr: Int) {
         toneLp += toneK * (x - toneLp)
         x = toneLp * s.volume * s.volume * 0.8f             // clean level leaves headroom: a six-string strum must not reach the limiter
         // volume sits before the gain: rolling it back cleans up the sound
+        x = trebEq.run(midEq.run(bassEq.run(x)))             // amp EQ, ahead of the gain stages like a real amp's tone stack
         val hot = x * 1.75f                                 // the gain stages see the same level as before
 
         hpY = hpK * (hpY + hot - hpX); hpX = hot
@@ -169,7 +190,7 @@ class ElectricFx(private val sr: Int) {
     }
 
     fun clear() {
-        low.clear(); mid.clear(); high.clear(); pre.clear(); inter.clear(); prevU = 0f; prevSrc = 0f; cab1.clear(); cab2.clear()
+        bassEq.clear(); midEq.clear(); trebEq.clear(); low.clear(); mid.clear(); high.clear(); pre.clear(); inter.clear(); prevU = 0f; prevSrc = 0f; cab1.clear(); cab2.clear()
         for (c in combs) c.clear()
         for (a in passes) a.clear()
         echo.fill(0f); echoLp = 0f; toneLp = 0f; hpX = 0f; hpY = 0f

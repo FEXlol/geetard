@@ -27,11 +27,16 @@ import kotlin.random.Random
  *  - output goes through guitar-body resonances
  */
 class GuitarSynth {
+    private val OPEN_MIDI = intArrayOf(40, 45, 50, 55, 59, 64)
     // Output at the phone's own sample rate and in chunks of its own native size. Anything else (e.g. 44.1 kHz on a
     // 48 kHz phone) is resampled by Android, which takes it off the low-latency path and adds tens of milliseconds.
     private var sr = 48000
     private var burst = 192
     private val bank = SampleBank()
+    private val electricBank = ElectricBank()
+    /** true = electric guitar (its own recordings and effects), false = nylon */
+    @Volatile var electric = false
+    @Volatile var electricSettings = ElectricSettings()
     /** how loud the (level-matched) recordings are relative to the synth path */
     private val smpGain = 0.75f
     private val LAYER_TRIM = floatArrayOf(1.1f, 0.9f, 0.55f)     // evens out loudness between the recorded layers
@@ -221,7 +226,7 @@ class GuitarSynth {
     @Volatile private var bufFrames = 0
     @Volatile private var badWrites = 0
     /** one line about the audio engine, for finding glitches (shown at the bottom of the Tune sheet) */
-    fun status(): String = "audio $sr Hz, chunk $burst, buffer $bufFrames frames, underruns $underrunTotal, write errors $badWrites, samples ready ${bank.loaded}"
+    fun status(): String = "audio $sr Hz, chunk $burst, buffer $bufFrames frames, underruns $underrunTotal, write errors $badWrites, samples ready ${bank.loaded} nylon, ${electricBank.loaded} electric"
     private var thread: Thread? = null
 
     /** Start decoding the bundled nylon recordings in the background (safe to call more than once). */
@@ -232,6 +237,7 @@ class GuitarSynth {
             am.getProperty(android.media.AudioManager.PROPERTY_OUTPUT_FRAMES_PER_BUFFER)?.toIntOrNull()?.let { burst = it.coerceIn(64, 1024) }
         } catch (_: Throwable) {}
         bank.load(ctx)
+        electricBank.load(ctx)
     }
 
     /** Bend a ringing string by [semis] semitones (0 = back to normal). Only affects recorded samples. */
@@ -247,6 +253,14 @@ class GuitarSynth {
     fun pluck(string: Int, freq: Double, vel: Float, delayMs: Float = 0f, semis: Int = 0, cents: Float = 0f,
               down: Boolean = true, mute: Boolean = false) {
         val wait = (delayMs * sr / 1000f).toInt()
+        if (electric) {
+            // two recorded strengths; the two takes stand in for down- and up-strokes
+            val hard = !mute && vel >= (if (down) 0.45f else 0.6f)
+            val g = (0.6f + 0.6f * vel) * (if (down) 1f else 0.9f) * (0.95f + 0.10f * Random.nextFloat())
+            if (!addElectric(string, freq, vel, wait, semis, cents, if (hard) 1 else 0, if (down) 0 else 1, g, if (mute) 1 else 0))
+                queue.add(Cmd(string, freq, vel, wait, kind = if (mute) 1 else 0))
+            return
+        }
         val k = semis.coerceIn(0, SampleBank.maxFret(string))
         // recorded layers: 0 = finger (dark/soft), 1 = medium pick, 2 = hard pick (bright)
         // down- and up-strokes are different recordings: a down-stroke is the bright, hard-picked take, an up-stroke the
@@ -272,10 +286,27 @@ class GuitarSynth {
         queue.add(Cmd(string, freq, vel, wait, data, step, g * smpGain, if (mute) 1 else 0))
     }
 
+    /** queues the electric recording nearest to the wanted note; false if none is decoded yet */
+    private fun addElectric(string: Int, freq: Double, vel: Float, wait: Int, semis: Int, cents: Float,
+                            layer: Int, take: Int, gain: Float, kind: Int): Boolean {
+        val midi = OPEN_MIDI[string] + semis
+        val s = electricBank.nearest(midi, string, layer, take) ?: return false
+        val data = s.pcm ?: return false
+        val shift = (midi - s.midi) + (cents + (Random.nextFloat() - 0.5f) * 3f) / 100.0
+        val step = 2.0.pow(shift / 12.0) * SampleBank.RATE / sr
+        queue.add(Cmd(string, freq, vel, wait, data, step, gain * smpGain, kind))
+        return true
+    }
+
     /** slap: one string of the slap. Uses the real recording of the note being fretted (hardest layer),
      *  cut short and dulled like the flat of a hand hitting the strings. */
     fun slapNote(string: Int, freq: Double, semis: Int, cents: Float, vel: Float, delayMs: Float = 0f) {
         val wait = (delayMs * sr / 1000f).toInt()
+        if (electric) {
+            if (!addElectric(string, freq, vel, wait, semis, cents, 1, 0, 0.9f + 0.4f * vel, 2))
+                queue.add(Cmd(string, freq, vel, wait, kind = 2))
+            return
+        }
         val k = semis.coerceIn(0, SampleBank.maxFret(string))
         var data: ShortArray? = null; var layer = 2
         for (alt in intArrayOf(2, 1, 0)) { data = bank.get(alt, string, k); if (data != null) { layer = alt; break } }
@@ -360,6 +391,8 @@ class GuitarSynth {
             val capacity = track.bufferCapacityInFrames
             track.bufferSizeInFrames = min(capacity, max(minBuf / 4, 4 * burst))   // as small as the phone allows; grows by itself if it ever runs dry
             var lastUnderruns = 0
+            val fx = ElectricFx(sr)
+            var wasElectric = electric
             bufFrames = track.bufferSizeInFrames
             track.play()
             // classical-guitar body modes: air resonance, top plate, and a few higher plate modes
@@ -373,6 +406,14 @@ class GuitarSynth {
             val out = FloatArray(burst)                              // one native chunk at a time: a new note waits at most this long
             var lim = 1f                                           // output limiter gain
             while (running) {
+                val isElectric = electric
+                if (isElectric != wasElectric) {                    // swapping guitars: nothing carries over
+                    wasElectric = isElectric
+                    for (v in voices) { v.cur.d = null; v.old.d = null; v.active = false; v.scr = 0 }
+                    pending.clear()
+                    fx.clear()
+                }
+                fx.update(electricSettings)
                 while (true) {
                     val c = queue.poll() ?: break
                     if (c.wait <= 0) trigger(c) else pending.add(c)
@@ -408,7 +449,8 @@ class GuitarSynth {
                     lpState += 0.6f * (m - lpState)               // soft top roll-off (~6 kHz)
                     // limiter: a loud strum used to be squashed by tanh (heard as crackle/fuzz). Now the level is
                     // pulled down smoothly instead, and tanh only catches what's left.
-                    var x = (lpState * 0.6f + smp) * 0.85f
+                    // the electric has no resonating body: strings go straight into the pickup and effects
+                    var x = if (isElectric) fx.process(s + smp) else (lpState * 0.6f + smp) * 0.85f
                     if (!x.isFinite()) x = 0f                      // never let one bad sample poison the output
                     val a = abs(x)
                     val need = if (a > 0.9f) 0.9f / a else 1f

@@ -1,0 +1,160 @@
+package com.example.nylon
+
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.sqrt
+import kotlin.math.tanh
+
+val PICKUPS = listOf("Bridge", "Bridge + Mid", "Middle", "Mid + Neck", "Neck")
+
+/** Everything on the electric that the Tune sheet can change. Knobs are 0..1. */
+data class ElectricSettings(
+    val pickup: Int = 0,
+    val volume: Float = 0.8f,
+    val tone: Float = 0.8f,
+    val drive: Float = 0f,
+    val distortion: Float = 0f,
+    val reverb: Float = 0.15f,
+    val delay: Float = 0f,
+    val delayMs: Float = 350f,
+)
+
+/** The electric's signal path: pickup -> tone -> volume -> drive -> distortion -> speaker -> delay -> reverb. */
+class ElectricFx(private val sr: Int) {
+    /** RBJ biquad: 0 = low shelf, 1 = high shelf, 2 = peak, 3 = low-pass */
+    private inner class Eq {
+        private var b0 = 1f; private var b1 = 0f; private var b2 = 0f; private var a1 = 0f; private var a2 = 0f
+        private var z1 = 0f; private var z2 = 0f
+        fun set(type: Int, f: Double, db: Double = 0.0, q: Double = 0.707) {
+            val a = 10.0.pow(db / 40); val w = 2 * PI * f / sr; val c = cos(w)
+            val al = sin(w) / (2 * q); val r = 2 * sqrt(a) * al
+            val k = when (type) {
+                0 -> doubleArrayOf(a * (a + 1 - (a - 1) * c + r), 2 * a * (a - 1 - (a + 1) * c), a * (a + 1 - (a - 1) * c - r),
+                    a + 1 + (a - 1) * c + r, -2 * (a - 1 + (a + 1) * c), a + 1 + (a - 1) * c - r)
+                1 -> doubleArrayOf(a * (a + 1 + (a - 1) * c + r), -2 * a * (a - 1 + (a + 1) * c), a * (a + 1 + (a - 1) * c - r),
+                    a + 1 - (a - 1) * c + r, 2 * (a - 1 - (a + 1) * c), a + 1 - (a - 1) * c - r)
+                2 -> doubleArrayOf(1 + al * a, -2 * c, 1 - al * a, 1 + al / a, -2 * c, 1 - al / a)
+                else -> doubleArrayOf((1 - c) / 2, 1 - c, (1 - c) / 2, 1 + al, -2 * c, 1 - al)
+            }
+            b0 = (k[0] / k[3]).toFloat(); b1 = (k[1] / k[3]).toFloat(); b2 = (k[2] / k[3]).toFloat()
+            a1 = (k[4] / k[3]).toFloat(); a2 = (k[5] / k[3]).toFloat()
+        }
+        fun run(x: Float): Float {
+            val y = b0 * x + z1
+            z1 = b1 * x - a1 * y + z2
+            z2 = b2 * x - a2 * y
+            return y
+        }
+        fun clear() { z1 = 0f; z2 = 0f }
+    }
+
+    /** feedback comb with a damped loop; four in parallel plus two all-passes make the reverb */
+    private inner class Comb(ms: Double, val feedback: Float) {
+        private val buf = FloatArray((ms * sr / 1000).toInt()); private var i = 0; private var lp = 0f
+        fun run(x: Float): Float {
+            val y = buf[i]
+            lp += 0.6f * (y - lp)
+            buf[i] = x + lp * feedback
+            if (++i == buf.size) i = 0
+            return y
+        }
+        fun clear() { buf.fill(0f); lp = 0f }
+    }
+
+    private inner class AllPass(ms: Double) {
+        private val buf = FloatArray((ms * sr / 1000).toInt()); private var i = 0
+        fun run(x: Float): Float {
+            val d = buf[i]
+            buf[i] = x + d * 0.5f
+            if (++i == buf.size) i = 0
+            return d - x
+        }
+        fun clear() = buf.fill(0f)
+    }
+
+    private val low = Eq(); private val mid = Eq(); private val high = Eq()
+    private val cab1 = Eq(); private val cab2 = Eq()
+    private val combs = arrayOf(Comb(29.7, 0.80f), Comb(37.1, 0.79f), Comb(41.1, 0.78f), Comb(43.7, 0.77f))
+    private val passes = arrayOf(AllPass(5.0), AllPass(1.7))
+    private val echo = FloatArray(sr)                       // one second of delay line
+    private var echoPos = 0; private var echoLp = 0f; private var echoLen = sr * 0.35f
+    private var toneLp = 0f; private var toneK = 1f; private var hpX = 0f; private var hpY = 0f
+    private val hpK = exp(-2 * PI * 90 / sr).toFloat()      // keeps the bass tight going into the clipping
+    private var current: ElectricSettings? = null
+
+    init {
+        cab1.set(3, 4800.0, q = 0.8); cab2.set(3, 6000.0, q = 0.6)
+    }
+
+    /** call once per chunk; filters are only recalculated when a setting changed */
+    fun update(s: ElectricSettings) {
+        if (s === current) return
+        current = s
+        // The recordings are from a bridge pickup; the other positions are voiced from it with EQ.
+        // low shelf dB, mid frequency, mid dB, high shelf dB
+        val v = when (s.pickup) {
+            0 -> doubleArrayOf(0.0, 1000.0, 0.0, 0.0)
+            1 -> doubleArrayOf(1.0, 900.0, -6.0, -1.0)      // the in-between "quack": scooped mids
+            2 -> doubleArrayOf(3.0, 700.0, 1.5, -6.0)
+            3 -> doubleArrayOf(4.0, 800.0, -5.0, -7.0)
+            else -> doubleArrayOf(6.0, 500.0, 2.0, -11.0)   // neck: round and dark
+        }
+        low.set(0, 250.0, v[0]); mid.set(2, v[1], v[2], 0.9); high.set(1, 2200.0, v[3])
+        val cutoff = 500.0 * 24.0.pow(s.tone.toDouble())    // 500 Hz .. 12 kHz
+        toneK = (1 - exp(-2 * PI * cutoff / sr)).toFloat()
+    }
+
+    fun process(input: Float): Float {
+        val s = current ?: return input
+        var x = high.run(mid.run(low.run(input)))
+        toneLp += toneK * (x - toneLp)
+        x = toneLp * s.volume * s.volume * 1.4f             // volume sits before the gain: rolling it back cleans up the sound
+
+        hpY = hpK * (hpY + x - hpX); hpX = x
+        var wet = x
+        if (s.drive > 0f) {                                 // overdrive: soft, slightly lopsided clipping
+            val g = 1f + 25f * s.drive * s.drive
+            val y = (tanh(g * hpY + 0.2f) - 0.1974f) * 0.55f / tanh(g * 0.35f)
+            val m = minOf(1f, s.drive * 4f)
+            wet += (y * 0.6f - wet) * m
+        }
+        if (s.distortion > 0f) {                            // distortion: far more gain, harder knee
+            val g = 4f + 150f * s.distortion * s.distortion
+            val z = g * (if (s.drive > 0f) wet else hpY)
+            val y = (z / sqrt(sqrt(1f + z * z * z * z))) * 0.3f
+            val m = minOf(1f, s.distortion * 4f)
+            wet += (y - wet) * m
+        }
+        val dirt = minOf(1f, maxOf(s.drive, s.distortion) * 4f)
+        val cab = cab2.run(cab1.run(wet))                   // a speaker cabinet takes the fizz off
+        x = wet + (cab - wet) * dirt
+
+        // delay (the time glides, so moving the slider doesn't click)
+        echoLen += (s.delayMs.coerceIn(60f, 900f) * sr / 1000f - echoLen) * 0.0005f
+        var r = echoPos - echoLen
+        if (r < 0f) r += echo.size
+        val i = r.toInt() % echo.size; val fr = r - r.toInt()
+        val d = echo[i] * (1f - fr) + echo[(i + 1) % echo.size] * fr
+        echoLp += 0.5f * (d - echoLp)
+        echo[echoPos] = (if (s.delay > 0f) x else 0f) + echoLp * 0.38f
+        if (++echoPos == echo.size) echoPos = 0
+        x += d * s.delay * 0.8f
+
+        var rv = 0f
+        for (c in combs) rv += c.run(x * 0.25f)
+        for (a in passes) rv = a.run(rv)
+        x += rv * s.reverb * 0.7f
+        return if (abs(x) < 1e-9f) 0f else x
+    }
+
+    fun clear() {
+        low.clear(); mid.clear(); high.clear(); cab1.clear(); cab2.clear()
+        for (c in combs) c.clear()
+        for (a in passes) a.clear()
+        echo.fill(0f); echoLp = 0f; toneLp = 0f; hpX = 0f; hpY = 0f
+    }
+}

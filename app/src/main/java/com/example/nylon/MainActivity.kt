@@ -116,6 +116,18 @@ fun loadOffsets(ctx: Context): List<Int> {
 
 fun loadCents(ctx: Context): Float = ctx.getSharedPreferences("nylon", Context.MODE_PRIVATE).getFloat("cents", 0f).coerceIn(-50f, 50f)
 
+fun loadElectric(ctx: Context): Boolean = ctx.getSharedPreferences("nylon", Context.MODE_PRIVATE).getBoolean("electric", false)
+
+fun loadAmp(ctx: Context): ElectricSettings {
+    val p = ctx.getSharedPreferences("nylon", Context.MODE_PRIVATE)
+    val d = ElectricSettings()
+    return ElectricSettings(
+        p.getInt("pickup", d.pickup).coerceIn(0, PICKUPS.lastIndex),
+        p.getFloat("volume", d.volume), p.getFloat("tone", d.tone),
+        p.getFloat("drive", d.drive), p.getFloat("distortion", d.distortion),
+        p.getFloat("reverb", d.reverb), p.getFloat("delay", d.delay), p.getFloat("delayMs", d.delayMs))
+}
+
 class GuitarState(private val synth: GuitarSynth, initialSlots: List<Pair<Int, Int>>,
                   initialOffsets: List<Int> = List(6) { 0 }, initialCents: Float = 0f) {
     val base = intArrayOf(40, 45, 50, 55, 59, 64)            // E2 A2 D3 G3 B3 E4 (index 0 = low E)
@@ -235,8 +247,15 @@ class GuitarState(private val synth: GuitarSynth, initialSlots: List<Pair<Int, I
     /** work the chord finder for every slot ahead of time (call off the main thread with a snapshot) */
     fun prewarm(open: IntArray, list: List<Pair<Int, Int>>) { for ((r, q) in list) ChordFinder.findCached(open, r, q) }
 
+    var electric by mutableStateOf(synth.electric)
+        private set
+    var amp by mutableStateOf(synth.electricSettings)
+        private set
+    fun chooseElectric(on: Boolean) { electric = on; synth.electric = on }
+    fun changeAmp(a: ElectricSettings) { amp = a; synth.electricSettings = a }
+
     fun chordName(): String =
-        if (rootPc < 0) "Nylon" else NOTES[rootPc] + (if (quality == 0) "" else ChordFinder.QUALITIES[quality].first)
+        if (rootPc < 0) (if (electric) "Electric" else "Nylon") else NOTES[rootPc] + (if (quality == 0) "" else ChordFinder.QUALITIES[quality].first)
 
     /** your fingers win; otherwise the chord shape (if auto-fret); otherwise open. -1 = muted */
     fun effective(s: Int): Int {
@@ -312,7 +331,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         haptics = Haptics(applicationContext)
-        synth.loadSamples(applicationContext)     // real nylon recordings, decoded in the background
+        synth.electric = loadElectric(applicationContext)
+        synth.electricSettings = loadAmp(applicationContext)
+        synth.loadSamples(applicationContext)     // real guitar recordings, decoded in the background
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowCompat.getInsetsController(window, window.decorView).apply {
             hide(WindowInsetsCompat.Type.systemBars())
@@ -369,6 +390,14 @@ fun GuitarApp(state: GuitarState) {
         ctx.getSharedPreferences("nylon", Context.MODE_PRIVATE).edit()
             .putString("tuning", state.offsets.joinToString(",")).putFloat("cents", state.cents).apply()
     }
+    LaunchedEffect(state.electric, state.amp) {
+        val a = state.amp
+        ctx.getSharedPreferences("nylon", Context.MODE_PRIVATE).edit()
+            .putBoolean("electric", state.electric).putInt("pickup", a.pickup)
+            .putFloat("volume", a.volume).putFloat("tone", a.tone)
+            .putFloat("drive", a.drive).putFloat("distortion", a.distortion)
+            .putFloat("reverb", a.reverb).putFloat("delay", a.delay).putFloat("delayMs", a.delayMs).apply()
+    }
     // work out every chord shape ahead of time so tapping a chord never has to think
     LaunchedEffect(state.slots.toList(), state.offsets.toList()) {
         val open = state.openPcs()
@@ -390,7 +419,12 @@ fun GuitarApp(state: GuitarState) {
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(state.chordName(), Modifier.width(64.dp), style = MaterialTheme.typography.titleLarge, color = cs.primary)
+                // tapping the instrument name swaps guitars; while a chord name is showing it does nothing
+                Text(state.chordName(), Modifier.widthIn(min = 64.dp)
+                        .clickable(enabled = state.rootPc < 0, onClickLabel = "Switch guitar") {
+                            state.chooseElectric(!state.electric); state.haptics?.toggle(state.electric)
+                        },
+                    maxLines = 1, softWrap = false, style = MaterialTheme.typography.titleLarge, color = cs.primary)
                 BoxWithConstraints(Modifier.weight(1f)) {
                   // All chord buttons share one width: full size up to 6, then they squeeze together to fit, but never
                   // narrower than MIN_SLOT_DP (so they stay rectangular and the text never has to shrink); past that
@@ -461,6 +495,7 @@ fun GuitarApp(state: GuitarState) {
                 // ---- Right: strings (1/4) ----
                 Column(Modifier.weight(1f).fillMaxHeight()) {
                     StringsPanel(state, Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(28.dp)))
+                    if (state.electric) ElectricControls(state.amp, Modifier.fillMaxWidth().height(34.dp).padding(top = 6.dp))
                     Spacer(Modifier.height(6.dp))
                     ControlStrip(state, Modifier.fillMaxWidth().height(36.dp))
                 }
@@ -1085,8 +1120,11 @@ fun StringsPanel(state: GuitarState, modifier: Modifier) {
         val now = state.tick
         val rowH = size.height / 6
         drawRect(cs.surfaceContainerHigh)
-        drawCircle(cs.surfaceContainerLowest, size.height * 0.36f, Offset(size.width * 0.3f, size.height / 2))
-        drawCircle(cs.outlineVariant, size.height * 0.36f, Offset(size.width * 0.3f, size.height / 2), style = Stroke(6.dp.toPx()))
+        if (state.electric) drawPickups(state.amp.pickup, cs, rowH)
+        else {
+            drawCircle(cs.surfaceContainerLowest, size.height * 0.36f, Offset(size.width * 0.3f, size.height / 2))
+            drawCircle(cs.outlineVariant, size.height * 0.36f, Offset(size.width * 0.3f, size.height / 2), style = Stroke(6.dp.toPx()))
+        }
         val x0 = 0f; val x1 = size.width * 0.89f
         drawRoundRect(cs.outlineVariant, Offset(size.width * 0.86f, rowH * 0.2f), Size(size.width * 0.08f, size.height - rowH * 0.4f), CornerRadius(8.dp.toPx()))
         for (r in 0..5) {
@@ -1100,6 +1138,79 @@ fun StringsPanel(state: GuitarState, modifier: Modifier) {
             drawPath(p, if (s < 3) wound else clear, style = Stroke(thick[s].dp.toPx(), cap = StrokeCap.Round))
         }
     }
+}
+
+/** Three single-coil pickups under the strings (neck, middle, bridge); the ones switched on are outlined. */
+private fun DrawScope.drawPickups(position: Int, cs: ColorScheme, rowH: Float) {
+    // which of neck / middle / bridge each selector position uses
+    val on = when (position) { 0 -> 4; 1 -> 6; 2 -> 2; 3 -> 3; else -> 1 }
+    val w = size.width * 0.14f
+    for (i in 0..2) {
+        val left = size.width * (0.12f + 0.23f * i)
+        val top = Offset(left, rowH * 0.15f)
+        val box = Size(w, size.height - rowH * 0.3f)
+        val corner = CornerRadius(w / 2)
+        val active = on and (1 shl i) != 0
+        drawRoundRect(cs.surfaceContainerLowest, top, box, corner)
+        drawRoundRect(if (active) cs.primary else cs.outlineVariant, top, box, corner, style = Stroke(3.dp.toPx()))
+        for (r in 0..5) drawCircle(cs.outline, 3.dp.toPx(), Offset(left + w / 2, (r + 0.5f) * rowH))     // pole pieces
+    }
+}
+
+/** The pickup selector and volume / tone knobs. Display only: they are set in the Tune sheet. */
+@Composable
+fun ElectricControls(amp: ElectricSettings, modifier: Modifier) {
+    val cs = MaterialTheme.colorScheme
+    val tm = rememberTextMeasurer()
+    Canvas(modifier.semantics {
+        contentDescription = "Pickup ${PICKUPS[amp.pickup]}, volume ${(amp.volume * 10).toInt()}, tone ${(amp.tone * 10).toInt()}"
+    }) {
+        val cy = size.height / 2
+        val label = TextStyle(fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        // 5-way blade switch: neck on the left, bridge on the right, like the pickups above
+        val x0 = size.width * 0.06f; val x1 = size.width * 0.42f
+        drawLine(cs.outlineVariant, Offset(x0, cy), Offset(x1, cy), 5.dp.toPx(), StrokeCap.Round)
+        val lever = x0 + (x1 - x0) * (4 - amp.pickup) / 4f
+        drawLine(cs.primary, Offset(lever, cy - 8.dp.toPx()), Offset(lever, cy + 8.dp.toPx()), 6.dp.toPx(), StrokeCap.Round)
+        fun knob(x: Float, value: Float, name: String) {
+            val r = min(size.height * 0.45f, 11.dp.toPx())
+            drawCircle(cs.secondaryContainer, r, Offset(x, cy))
+            val a = (135f + 270f * value) * PI.toFloat() / 180f
+            drawLine(cs.onSecondaryContainer, Offset(x, cy), Offset(x + r * cos(a), cy + r * sin(a)), 2.dp.toPx(), StrokeCap.Round)
+            val t = tm.measure(name, label)
+            drawText(t, cs.onSurfaceVariant, Offset(x + r + 3.dp.toPx(), cy - t.size.height / 2f))
+        }
+        knob(size.width * 0.55f, amp.volume, "V")
+        knob(size.width * 0.80f, amp.tone, "T")
+    }
+}
+
+@Composable
+private fun AmpSlider(name: String, value: Float, range: ClosedFloatingPointRange<Float> = 0f..1f,
+                      shown: String = "${(value * 100).toInt()}%", set: (Float) -> Unit) {
+    Text("$name: $shown", style = MaterialTheme.typography.labelLarge)
+    Slider(value = value, onValueChange = set, valueRange = range)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ElectricSection(state: GuitarState) {
+    val a = state.amp
+    Text("Electric guitar", style = MaterialTheme.typography.titleMedium)
+    Text("Pickup selector", style = MaterialTheme.typography.labelLarge)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        PICKUPS.forEachIndexed { i, n ->
+            FilterChip(selected = a.pickup == i, onClick = { state.changeAmp(a.copy(pickup = i)); state.haptics?.tick(0.45f) },
+                label = { Text(n) })
+        }
+    }
+    AmpSlider("Volume", a.volume) { state.changeAmp(a.copy(volume = it)) }
+    AmpSlider("Tone", a.tone) { state.changeAmp(a.copy(tone = it)) }
+    AmpSlider("Drive", a.drive) { state.changeAmp(a.copy(drive = it)) }
+    AmpSlider("Distortion", a.distortion) { state.changeAmp(a.copy(distortion = it)) }
+    AmpSlider("Reverb", a.reverb) { state.changeAmp(a.copy(reverb = it)) }
+    AmpSlider("Delay", a.delay) { state.changeAmp(a.copy(delay = it)) }
+    AmpSlider("Delay time", a.delayMs, 60f..900f, "${a.delayMs.toInt()} ms") { state.changeAmp(a.copy(delayMs = it)) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -1118,6 +1229,8 @@ fun TuningSheet(state: GuitarState, onDismiss: () -> Unit) {
                 }
                 Switch(checked = state.autoFret, onCheckedChange = { state.autoFret = it; state.haptics?.toggle(it) })
             }
+
+            if (state.electric) ElectricSection(state)
 
             Text("Tuning", style = MaterialTheme.typography.titleMedium)
             Text("Tune whole guitar to (low string note)", style = MaterialTheme.typography.labelLarge)

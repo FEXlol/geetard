@@ -75,69 +75,70 @@ class SampleBank {
     }
 
     private class Entry(val string: Int, val fret: Int, val layer: Int, val bytes: ByteArray)
+}
 
-    private fun decodeOgg(bytes: ByteArray): ShortArray? {
-        val ex = MediaExtractor()
-        var codec: MediaCodec? = null
-        try {
-            ex.setDataSource(object : MediaDataSource() {
-                override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
-                    if (position >= bytes.size) return -1
-                    val n = minOf(size, bytes.size - position.toInt())
-                    System.arraycopy(bytes, position.toInt(), buffer, offset, n)
-                    return n
-                }
-                override fun getSize(): Long = bytes.size.toLong()
-                override fun close() {}
-            })
-            ex.selectTrack(0)
-            val fmt = ex.getTrackFormat(0)
-            codec = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!)
-            codec.configure(fmt, null, null, 0)
-            codec.start()
-            val info = MediaCodec.BufferInfo()
-            var out = ShortArray(RATE * 4)
-            var n = 0
-            var inDone = false
-            var outDone = false
-            var spins = 0
-            while (!outDone && spins < 2000) {
-                if (!inDone) {
-                    val i = codec.dequeueInputBuffer(10_000)
-                    if (i >= 0) {
-                        val buf = codec.getInputBuffer(i)!!
-                        val sz = ex.readSampleData(buf, 0)
-                        if (sz < 0) {
-                            codec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                            inDone = true
-                        } else {
-                            codec.queueInputBuffer(i, 0, sz, ex.sampleTime, 0)
-                            ex.advance()
-                        }
+/** Decodes one mono Ogg Vorbis clip to 16-bit PCM (shared by the nylon and electric banks). */
+internal fun decodeOgg(bytes: ByteArray): ShortArray? {
+    val ex = MediaExtractor()
+    var codec: MediaCodec? = null
+    try {
+        ex.setDataSource(object : MediaDataSource() {
+            override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+                if (position >= bytes.size) return -1
+                val n = minOf(size, bytes.size - position.toInt())
+                System.arraycopy(bytes, position.toInt(), buffer, offset, n)
+                return n
+            }
+            override fun getSize(): Long = bytes.size.toLong()
+            override fun close() {}
+        })
+        ex.selectTrack(0)
+        val fmt = ex.getTrackFormat(0)
+        codec = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!)
+        codec.configure(fmt, null, null, 0)
+        codec.start()
+        val info = MediaCodec.BufferInfo()
+        var out = ShortArray(SampleBank.RATE * 4)
+        var n = 0
+        var inDone = false
+        var outDone = false
+        var spins = 0
+        while (!outDone && spins < 2000) {
+            if (!inDone) {
+                val i = codec.dequeueInputBuffer(10_000)
+                if (i >= 0) {
+                    val buf = codec.getInputBuffer(i)!!
+                    val sz = ex.readSampleData(buf, 0)
+                    if (sz < 0) {
+                        codec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                        inDone = true
+                    } else {
+                        codec.queueInputBuffer(i, 0, sz, ex.sampleTime, 0)
+                        ex.advance()
                     }
                 }
-                val o = codec.dequeueOutputBuffer(info, 10_000)
-                if (o >= 0) {
-                    val ob = codec.getOutputBuffer(o)!!
-                    ob.position(info.offset)
-                    ob.limit(info.offset + info.size)
-                    val sb = ob.order(ByteOrder.nativeOrder()).asShortBuffer()
-                    val cnt = sb.remaining()
-                    if (n + cnt > out.size) out = out.copyOf(maxOf(out.size * 2, n + cnt))
-                    sb.get(out, n, cnt)
-                    n += cnt
-                    codec.releaseOutputBuffer(o, false)
-                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outDone = true
-                    spins = 0
-                } else spins++
             }
-            return if (n > RATE / 4) out.copyOf(n) else null
-        } catch (t: Throwable) {
-            return null
-        } finally {
-            try { codec?.stop() } catch (_: Throwable) {}
-            try { codec?.release() } catch (_: Throwable) {}
-            try { ex.release() } catch (_: Throwable) {}
+            val o = codec.dequeueOutputBuffer(info, 10_000)
+            if (o >= 0) {
+                val ob = codec.getOutputBuffer(o)!!
+                ob.position(info.offset)
+                ob.limit(info.offset + info.size)
+                val sb = ob.order(ByteOrder.nativeOrder()).asShortBuffer()
+                val cnt = sb.remaining()
+                if (n + cnt > out.size) out = out.copyOf(maxOf(out.size * 2, n + cnt))
+                sb.get(out, n, cnt)
+                n += cnt
+                codec.releaseOutputBuffer(o, false)
+                if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outDone = true
+                spins = 0
+            } else spins++
         }
+        return if (n > SampleBank.RATE / 4) out.copyOf(n) else null
+    } catch (t: Throwable) {
+        return null
+    } finally {
+        try { codec?.stop() } catch (_: Throwable) {}
+        try { codec?.release() } catch (_: Throwable) {}
+        try { ex.release() } catch (_: Throwable) {}
     }
 }

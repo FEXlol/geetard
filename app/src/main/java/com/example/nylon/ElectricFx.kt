@@ -104,6 +104,8 @@ class ElectricFx(private val sr: Int) {
     private var toneLp = 0f; private var toneK = 1f; private var hpX = 0f; private var hpY = 0f
     private val hpK = exp(-2 * PI * 90 / sr).toFloat()      // keeps the bass tight going into the clipping
     private var current: ElectricSettings? = null
+    private var acX = 0f; private var acY = 0f               // the bare strings, heard with the volume right down
+    private val acK = exp(-2 * PI * 300 / sr).toFloat()     // little bass: a solid body hardly projects any
 
     init {
         cab1.set(3, 4800.0, q = 0.8); cab2.set(3, 6000.0, q = 0.6)
@@ -186,6 +188,10 @@ class ElectricFx(private val sr: Int) {
         for (c in combs) rv += c.run(x * 0.25f)
         for (a in passes) rv = a.run(rv)
         x += rv * s.reverb * 0.7f
+
+        // "unplugged": a faint, thin string sound that fades in over the bottom fifth of the volume knob
+        acY = acK * (acY + input - acX); acX = input
+        x += acY * 0.08f * (1f - s.volume * 5f).coerceIn(0f, 1f)
         return if (abs(x) < 1e-9f) 0f else x
     }
 
@@ -193,6 +199,6 @@ class ElectricFx(private val sr: Int) {
         bassEq.clear(); midEq.clear(); trebEq.clear(); low.clear(); mid.clear(); high.clear(); pre.clear(); inter.clear(); prevU = 0f; prevSrc = 0f; cab1.clear(); cab2.clear()
         for (c in combs) c.clear()
         for (a in passes) a.clear()
-        echo.fill(0f); echoLp = 0f; toneLp = 0f; hpX = 0f; hpY = 0f
+        echo.fill(0f); echoLp = 0f; toneLp = 0f; hpX = 0f; hpY = 0f; acX = 0f; acY = 0f
     }
 }

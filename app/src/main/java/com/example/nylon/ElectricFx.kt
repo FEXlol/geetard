@@ -169,7 +169,7 @@ class ElectricFx(private val sr: Int) {
         }
         val dirt = minOf(1f, maxOf(s.drive, s.distortion) * 4f)
         val cab = cab2.run(cab1.run(wet))                   // a speaker cabinet takes the fizz off
-        x = wet + (cab - wet) * dirt
+        x = wet + (cab - wet) * maxOf(dirt, 0.8f)
 
         // delay (the time glides, so moving the slider doesn't click)
         echoLen += (s.delayMs.coerceIn(60f, 900f) * sr / 1000f - echoLen) * 0.0005f

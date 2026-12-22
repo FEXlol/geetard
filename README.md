@@ -1,6 +1,6 @@
 # nylon-geetar
 
-hopefully the best vibecoded material 3 (expressive?) guitar app for android
+hopefully the best (vibecoded to shit) material 3 expressive guitar app for android
 
 quick feature list: ability to mute strings, slap strings, fret chords, fret barre chords, bend strings, capo, tuning, electric geetar and moer!!
 

@@ -1285,6 +1285,7 @@ private fun SettingsCard(title: String, content: @Composable ColumnScope.() -> U
 }
 
 /** name, slider and value on one line */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SliderRow(name: String, value: Float, range: ClosedFloatingPointRange<Float> = 0f..1f,
                       shown: String = "${(value * 100).toInt()}%", set: (Float) -> Unit) {
@@ -1292,7 +1293,13 @@ private fun SliderRow(name: String, value: Float, range: ClosedFloatingPointRang
         Text(name, Modifier.width(88.dp), style = MaterialTheme.typography.bodyMedium, maxLines = 1)
         // the default empty-track colour is nearly the card's own colour, so the unfilled part vanished at low values
         Slider(value = value, onValueChange = set, valueRange = range, modifier = Modifier.weight(1f),
-            colors = SliderDefaults.colors(inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant))
+            // own track: the default one leaves a gap round the handle and drops the short end piece near 0% and 100%
+            track = { slider ->
+                val f = ((slider.value - slider.valueRange.start) / (slider.valueRange.endInclusive - slider.valueRange.start)).coerceIn(0f, 1f)
+                Box(Modifier.fillMaxWidth().height(16.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.outlineVariant)) {
+                    Box(Modifier.fillMaxWidth(f).fillMaxHeight().background(MaterialTheme.colorScheme.primary))
+                }
+            })
         Text(shown, Modifier.width(60.dp), style = MaterialTheme.typography.labelLarge, maxLines = 1,
             textAlign = androidx.compose.ui.text.style.TextAlign.End)
     }

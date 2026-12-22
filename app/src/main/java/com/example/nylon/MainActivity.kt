@@ -467,7 +467,7 @@ fun GuitarApp(state: GuitarState) {
                   val slotPx = fitPx.coerceIn(minOf(minPx, sixPx), sixPx)
                   val slotW = with(LocalDensity.current) { slotPx.toDp() }
                   val chordScroll = rememberScrollState()
-                  Row(Modifier.scrollEdgeShadow(chordScroll).horizontalScroll(chordScroll), verticalAlignment = Alignment.CenterVertically,
+                  Row(Modifier.scrollEdgeShadow(chordScroll, cs.surface).horizontalScroll(chordScroll), verticalAlignment = Alignment.CenterVertically,
                       horizontalArrangement = Arrangement.spacedBy(gapDp)) {
                     state.slots.forEachIndexed { i, (r, q) ->
                         val on = state.sel == i
@@ -599,22 +599,24 @@ fun EdgeButtons(state: GuitarState) {
     }
 }
 
-/** A soft shadow on whichever edge has more content hidden behind it, so a scrolling row or column does not look cut off.
+/** A fade on whichever edge has more content hidden behind it, so a scrolling row or column does not look cut off.
+ *  [color] must be the background it sits on, so the content seems to melt into it.
  *  Put it BEFORE horizontalScroll / verticalScroll in the modifier chain. */
-private fun Modifier.scrollEdgeShadow(state: ScrollState, vertical: Boolean = false, depth: Dp = 14.dp, alpha: Float = 0.28f): Modifier =
+private fun Modifier.scrollEdgeShadow(state: ScrollState, color: Color, vertical: Boolean = false, depth: Dp = 24.dp): Modifier =
     this.drawWithContent {
         drawContent()
         val d = depth.toPx()
-        val shade = Color.Black.copy(alpha = alpha)
+        val shade = color.copy(alpha = 0.95f)
+        val clear = color.copy(alpha = 0f)
         val more = state.value < state.maxValue
         val less = state.value > 0
         if (vertical) {
-            if (less) drawRect(Brush.verticalGradient(listOf(shade, Color.Transparent), 0f, d), size = Size(size.width, d))
-            if (more) drawRect(Brush.verticalGradient(listOf(Color.Transparent, shade), size.height - d, size.height),
+            if (less) drawRect(Brush.verticalGradient(listOf(shade, clear), 0f, d), size = Size(size.width, d))
+            if (more) drawRect(Brush.verticalGradient(listOf(clear, shade), size.height - d, size.height),
                 topLeft = Offset(0f, size.height - d), size = Size(size.width, d))
         } else {
-            if (less) drawRect(Brush.horizontalGradient(listOf(shade, Color.Transparent), 0f, d), size = Size(d, size.height))
-            if (more) drawRect(Brush.horizontalGradient(listOf(Color.Transparent, shade), size.width - d, size.width),
+            if (less) drawRect(Brush.horizontalGradient(listOf(shade, clear), 0f, d), size = Size(d, size.height))
+            if (more) drawRect(Brush.horizontalGradient(listOf(clear, shade), size.width - d, size.width),
                 topLeft = Offset(size.width - d, 0f), size = Size(d, size.height))
         }
     }
@@ -846,7 +848,7 @@ fun ChordEditDialog(root: Int, quality: Int, onPick: (Int, Int) -> Unit, onRemov
         dismissButton = { TextButton(onClick = onRemove) { Text("Remove chord", color = MaterialTheme.colorScheme.error) } },
         text = {
             val dialogScroll = rememberScrollState()
-            Column(Modifier.scrollEdgeShadow(dialogScroll, vertical = true).verticalScroll(dialogScroll), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.scrollEdgeShadow(dialogScroll, MaterialTheme.colorScheme.surfaceContainerHigh, vertical = true).verticalScroll(dialogScroll), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Root", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     NOTES.forEachIndexed { i, n -> FilterChip(selected = root == i, onClick = { onPick(i, quality) }, label = { Text(n) }) }
@@ -1333,7 +1335,7 @@ private fun ElectricSection(state: GuitarState) {
             SettingsCard("Guitar") {
                 // one line, neck on the left and bridge on the right, like the pickups on the guitar (scrolls if it doesn't fit)
                 val pickupScroll = rememberScrollState()
-                Row(Modifier.scrollEdgeShadow(pickupScroll).horizontalScroll(pickupScroll), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.scrollEdgeShadow(pickupScroll, MaterialTheme.colorScheme.surfaceContainerHigh).horizontalScroll(pickupScroll), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (i in PICKUPS.indices.reversed())
                         FilterChip(selected = a.pickup == i, onClick = { state.changeAmp(a.copy(pickup = i)); state.haptics?.tick(0.45f) },
                             label = { Text(PICKUPS[i]) })
@@ -1367,7 +1369,7 @@ fun TuningSheet(state: GuitarState, onDismiss: () -> Unit) {
     fun setAll(vararg o: Int) { for (i in 0..5) state.offsets[i] = o[i] }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         val sheetScroll = rememberScrollState()
-        Column(Modifier.scrollEdgeShadow(sheetScroll, vertical = true).padding(horizontal = 24.dp).verticalScroll(sheetScroll),
+        Column(Modifier.scrollEdgeShadow(sheetScroll, MaterialTheme.colorScheme.surfaceContainerLow, vertical = true).padding(horizontal = 24.dp).verticalScroll(sheetScroll),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Settings", style = MaterialTheme.typography.headlineSmall)
             if (state.electric) ElectricSection(state)

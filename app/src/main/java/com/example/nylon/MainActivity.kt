@@ -498,10 +498,7 @@ fun GuitarApp(state: GuitarState) {
                 // ---- Right: strings (1/4) ----
                 Column(Modifier.weight(1f).fillMaxHeight()) {
                     StringsPanel(state, Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(28.dp)))
-                    if (state.electric) {
-                        ElectricControls(state, Modifier.fillMaxWidth().height(36.dp).padding(top = 6.dp))
-                        PresetRow(state, Modifier.fillMaxWidth().height(28.dp).padding(top = 4.dp))
-                    }
+                    if (state.electric) ElectricControls(state, Modifier.fillMaxWidth().height(42.dp).padding(top = 6.dp))
                     Spacer(Modifier.height(6.dp))
                     ControlStrip(state, Modifier.fillMaxWidth().height(36.dp))
                 }
@@ -1222,59 +1219,73 @@ fun ElectricControls(state: GuitarState, modifier: Modifier) {
     }
 }
 
-/** One-tap amp setups under the strings (the full list is in the Tune sheet). */
+/** A titled block of related settings. */
 @Composable
-fun PresetRow(state: GuitarState, modifier: Modifier) {
-    val cs = MaterialTheme.colorScheme
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        for (p in ELECTRIC_PRESETS.take(3)) {
-            val on = p.isOn(state.amp)
-            Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(if (on) 8.dp else 14.dp))
-                .background(if (on) cs.primary else cs.secondaryContainer)
-                .clickable { state.changeAmp(p.apply(state.amp)); state.haptics?.tick(0.45f) },
-                contentAlignment = Alignment.Center) {
-                Text(p.name, fontSize = 11.sp, maxLines = 1, softWrap = false,
-                    color = if (on) cs.onPrimary else cs.onSecondaryContainer)
-            }
+private fun SettingsCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+            content()
         }
     }
 }
 
+/** name, slider and value on one line */
 @Composable
-private fun AmpSlider(name: String, value: Float, range: ClosedFloatingPointRange<Float> = 0f..1f,
+private fun SliderRow(name: String, value: Float, range: ClosedFloatingPointRange<Float> = 0f..1f,
                       shown: String = "${(value * 100).toInt()}%", set: (Float) -> Unit) {
-    Text("$name: $shown", style = MaterialTheme.typography.labelLarge)
-    Slider(value = value, onValueChange = set, valueRange = range)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(name, Modifier.width(88.dp), style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+        Slider(value = value, onValueChange = set, valueRange = range, modifier = Modifier.weight(1f))
+        Text(shown, Modifier.width(60.dp), style = MaterialTheme.typography.labelLarge, maxLines = 1,
+            textAlign = androidx.compose.ui.text.style.TextAlign.End)
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ElectricSection(state: GuitarState) {
     val a = state.amp
+    fun db(v: Float) = "%+.0f dB".format((v - 0.5f) * 20)
     Text("Electric guitar", style = MaterialTheme.typography.titleMedium)
-    Text("Pickup selector", style = MaterialTheme.typography.labelLarge)
-    // one line, neck on the left and bridge on the right, like the pickups on the guitar (scrolls if it doesn't fit)
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (i in PICKUPS.indices.reversed()) {
-            FilterChip(selected = a.pickup == i, onClick = { state.changeAmp(a.copy(pickup = i)); state.haptics?.tick(0.45f) },
-                label = { Text(PICKUPS[i]) })
+    SettingsCard("Presets") {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (p in ELECTRIC_PRESETS)
+                FilterChip(selected = p.isOn(a), onClick = { state.changeAmp(p.apply(a)); state.haptics?.tick(0.45f) }, label = { Text(p.name) })
+        }
+        Text("Sets gain, EQ and effects. Pickup, volume and tone stay as they are.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            SettingsCard("Guitar") {
+                // one line, neck on the left and bridge on the right, like the pickups on the guitar (scrolls if it doesn't fit)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (i in PICKUPS.indices.reversed())
+                        FilterChip(selected = a.pickup == i, onClick = { state.changeAmp(a.copy(pickup = i)); state.haptics?.tick(0.45f) },
+                            label = { Text(PICKUPS[i]) })
+                }
+                SliderRow("Volume", a.volume) { state.changeAmp(a.copy(volume = it)) }
+                SliderRow("Tone", a.tone) { state.changeAmp(a.copy(tone = it)) }
+            }
+            SettingsCard("Amp EQ") {
+                SliderRow("Bass", a.bass, shown = db(a.bass)) { state.changeAmp(a.copy(bass = it)) }
+                SliderRow("Mid", a.mid, shown = db(a.mid)) { state.changeAmp(a.copy(mid = it)) }
+                SliderRow("Treble", a.treble, shown = db(a.treble)) { state.changeAmp(a.copy(treble = it)) }
+            }
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            SettingsCard("Gain") {
+                SliderRow("Drive", a.drive) { state.changeAmp(a.copy(drive = it)) }
+                SliderRow("Distortion", a.distortion) { state.changeAmp(a.copy(distortion = it)) }
+            }
+            SettingsCard("Space") {
+                SliderRow("Reverb", a.reverb) { state.changeAmp(a.copy(reverb = it)) }
+                SliderRow("Delay", a.delay) { state.changeAmp(a.copy(delay = it)) }
+                SliderRow("Delay time", a.delayMs, 60f..900f, "${a.delayMs.toInt()} ms") { state.changeAmp(a.copy(delayMs = it)) }
+            }
         }
     }
-    Text("Amp presets", style = MaterialTheme.typography.labelLarge)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (p in ELECTRIC_PRESETS)
-            FilterChip(selected = p.isOn(a), onClick = { state.changeAmp(p.apply(a)); state.haptics?.tick(0.45f) }, label = { Text(p.name) })
-    }
-    AmpSlider("Volume", a.volume) { state.changeAmp(a.copy(volume = it)) }
-    AmpSlider("Tone", a.tone) { state.changeAmp(a.copy(tone = it)) }
-    AmpSlider("Bass", a.bass, shown = "%+.0f dB".format((a.bass - 0.5f) * 20)) { state.changeAmp(a.copy(bass = it)) }
-    AmpSlider("Mid", a.mid, shown = "%+.0f dB".format((a.mid - 0.5f) * 20)) { state.changeAmp(a.copy(mid = it)) }
-    AmpSlider("Treble", a.treble, shown = "%+.0f dB".format((a.treble - 0.5f) * 20)) { state.changeAmp(a.copy(treble = it)) }
-    AmpSlider("Drive", a.drive) { state.changeAmp(a.copy(drive = it)) }
-    AmpSlider("Distortion", a.distortion) { state.changeAmp(a.copy(distortion = it)) }
-    AmpSlider("Reverb", a.reverb) { state.changeAmp(a.copy(reverb = it)) }
-    AmpSlider("Delay", a.delay) { state.changeAmp(a.copy(delay = it)) }
-    AmpSlider("Delay time", a.delayMs, 60f..900f, "${a.delayMs.toInt()} ms") { state.changeAmp(a.copy(delayMs = it)) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
